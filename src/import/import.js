@@ -16,14 +16,7 @@ function applyLocale() {
   document.getElementById("import-report-details-label").textContent = t("importDetails");
 }
 
-async function getAll() {
-  const result = await browser.storage.local.get(KEY);
-  return Array.isArray(result[KEY]) ? result[KEY] : [];
-}
 
-async function setAll(markers) {
-  await browser.storage.local.set({ [KEY]: markers });
-}
 
 function importErrorReason(error) {
   const code = String(error?.code || "");
@@ -142,8 +135,12 @@ async function loadPreviousReport() {
 async function importTxtFiles(files) {
   if (!importUtils) throw new Error("Import utilities unavailable");
 
-  let working = await getAll();
-  let baseTime = Date.now();
+  const startedAt = Date.now();
+  // Capture only ID/identity/time as a deletion baseline, not a stale array to
+  // write back. Background checks the current tombstone before merging.
+  const before = (await browser.storage.local.get(KEY))[KEY] || [];
+  const baseline = before.map(m => ({ id: m.id, identity: importUtils.mediaIdentity(m, before), seconds: importUtils.timelineSecond(m) }));
+  let baseTime = startedAt;
   const report = {
     version: 1,
     createdAt: new Date().toISOString(),
@@ -161,8 +158,8 @@ async function importTxtFiles(files) {
       const parsed = importUtils.parseTxt(text, file.name);
       const incoming = importUtils.buildMarkers(parsed, baseTime);
       baseTime += incoming.length + 1;
-      const merged = importUtils.mergeMarkers(working, incoming);
-      working = merged.markers;
+      const stats = await browser.runtime.sendMessage({ type: "VTM_MARKER_MUTATE", op: "import", incoming, startedAt, baseline });
+      const merged = { stats };
 
       report.successFiles += 1;
       report.warningCount += parsed.warnings?.length || 0;
@@ -191,17 +188,13 @@ async function importTxtFiles(files) {
     }
   }
 
-  if (report.successFiles) {
-    try {
-      await setAll(working);
-    } catch (error) {
-      report.storageError = t("importErrorStorage", [String(error?.message || error)]);
-    }
-  }
-
-  await persistImportReport(report);
   showProgress("");
   showImportReport(report);
+  try { await persistImportReport(report); }
+  catch (error) {
+    console.error("[VTM] import report persistence failed", error);
+    document.getElementById("import-report-summary").textContent += " — " + t("importReportSaveFailed");
+  }
 }
 
 document.getElementById("choose-files").addEventListener("click", () => {
@@ -212,6 +205,9 @@ document.getElementById("import-files").addEventListener("change", async (event)
   const files = Array.from(event.target.files || []);
   event.target.value = "";
   if (!files.length) return;
+  const choose = document.getElementById("choose-files");
+  if (choose.disabled) return;
+  choose.disabled = true;
   showProgress(t("importing"));
   try {
     await importTxtFiles(files);
@@ -227,10 +223,9 @@ document.getElementById("import-files").addEventListener("change", async (event)
       storageError: null,
       totals: { parsed: 0, added: 0, updated: 0, skipped: 0, conflicts: 0 }
     };
-    await persistImportReport(report);
-    showProgress("");
     showImportReport(report);
-  }
+    try { await persistImportReport(report); } catch (reportError) { console.error("[VTM] report persistence failed", reportError); }
+  } finally { showProgress(""); choose.disabled = false; }
 });
 
 document.getElementById("close-window").addEventListener("click", () => window.close());

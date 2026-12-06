@@ -2,7 +2,7 @@
   const ns = window.__VTM__;
 
   function clampSeconds(value) {
-    const n = Number(value);
+    const n = value == null ? NaN : Number(value);
     if (!Number.isFinite(n) || n < 0) return null;
     return Math.floor(n);
   }
@@ -31,6 +31,7 @@
   }
 
   function localDate(iso) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ""))) return iso;
     const date = iso ? new Date(iso) : new Date();
     if (Number.isNaN(date.getTime())) return "";
     const y = date.getFullYear();

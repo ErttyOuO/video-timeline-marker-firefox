@@ -5,6 +5,9 @@
   const MARKER_KEY = "vtm_markers_v1";
   const META_KEY = "vtm_sync_meta_v1";
   const DEVICE_KEY = "vtm_sync_device_id_v1";
+  const TRASH_KEY = "vtm_trash_v1";
+  const PURGE_KEY = "vtm_sync_pending_purge_v1";
+  const TRASH_TTL = 30 * 24 * 60 * 60 * 1000;
   const CONFIG_KEY = ns.auth.CONFIG_KEY;
   const SCHEMA_VERSION = 1;
   const PERIODIC_ALARM = "vtm-google-drive-sync-periodic";
@@ -14,7 +17,25 @@
   const DATA_COLLECTION_TYPES = ["authenticationInfo", "websiteActivity", "websiteContent"];
 
   let syncPromise = null;
-  const pendingAppliedSignatures = new Set();
+  // All local data writers, including sync commits, share one background queue.
+  // Network requests are deliberately outside this queue.
+  let dataQueue = Promise.resolve();
+  let syncAgain = false;
+  let syncGeneration = null;
+  let configQueue = Promise.resolve();
+  let lifecycleQueue = Promise.resolve();
+  let disconnectInProgress = null;
+  const guard = generation => ns.auth.assertGeneration(generation);
+  function withLifecycle(task) {
+    const result = lifecycleQueue.then(task);
+    lifecycleQueue = result.catch(() => {});
+    return result;
+  }
+  function withDataLock(task) {
+    const result = dataQueue.then(task);
+    dataQueue = result.catch(() => {});
+    return result;
+  }
 
   function nowIso() {
     return new Date().toISOString();
@@ -93,12 +114,19 @@
     return { ...defaultConfig(), ...rest };
   }
 
-  async function saveConfig(patch) {
-    const current = await getConfig();
-    const next = { ...current, ...patch, schemaVersion: 1 };
-    await browser.storage.local.set({ [CONFIG_KEY]: next });
-    await configurePeriodicAlarm(next);
-    return next;
+  async function saveConfig(patch, generation = ns.auth.getGeneration()) {
+    const result = configQueue.then(async () => {
+      guard(generation);
+      const current = await getConfig();
+      guard(generation);
+      const next = { ...current, ...patch, schemaVersion: 1 };
+      await browser.storage.local.set({ [CONFIG_KEY]: next });
+      guard(generation);
+      await configurePeriodicAlarm(next);
+      return next;
+    });
+    configQueue = result.catch(() => {});
+    return result;
   }
 
   async function getDeviceId() {
@@ -114,7 +142,7 @@
   }
 
   async function readLocalState() {
-    const result = await browser.storage.local.get([MARKER_KEY, META_KEY]);
+    const result = await browser.storage.local.get([MARKER_KEY, META_KEY, TRASH_KEY, PURGE_KEY]);
     const markers = Array.isArray(result[MARKER_KEY]) ? result[MARKER_KEY] : [];
     const rawMeta = result[META_KEY];
     const meta = rawMeta && typeof rawMeta === "object" && !Array.isArray(rawMeta)
@@ -140,23 +168,34 @@
     // itself evidence of a local deletion. Record the tombstone here as a second
     // line of defense in case a manual sync starts before storage.onChanged has
     // finished processing the marker-array deletion.
-    const inferredDeletionAt = nowIso();
+    const oldTrash = Array.isArray(result[TRASH_KEY]) ? result[TRASH_KEY] : [];
+    const trashById = new Map(oldTrash.filter(item => item?.id).map(item => [item.id, item]));
     for (const [id, entryRaw] of Object.entries(meta.entries)) {
       if (liveIds.has(id)) continue;
       const entry = entryRaw && typeof entryRaw === "object" ? entryRaw : {};
       if (entry.updatedAt && !entry.deletedAt) {
-        meta.entries[id] = { updatedAt: validIso(entry.updatedAt), deletedAt: nextVersionIso(entry, inferredDeletionAt) };
+        meta.entries[id] = { updatedAt: validIso(entry.updatedAt), deletedAt: nextVersionIso(entry, validIso(trashById.get(id)?.deletedAt, validIso(entry.updatedAt))) };
         changed = true;
       }
     }
 
-    if (changed) await browser.storage.local.set({ [META_KEY]: meta });
-    return { markers, meta };
+    // Old trash entries may predate reliable tombstone writes. Infer missing
+    // deletion evidence without changing IDs, notes or captured timestamps.
+    for (const item of (Array.isArray(result[TRASH_KEY]) ? result[TRASH_KEY] : [])) {
+      if (!item?.id || liveIds.has(item.id)) continue;
+      const previous = meta.entries[item.id] || {};
+      if (!previous.deletedAt) meta.entries[item.id] = { ...previous, deletedAt: validIso(item.deletedAt, nowIso()) };
+    }
+    for (const [id, version] of Object.entries(result[PURGE_KEY] || {})) {
+      const previous = meta.entries[id] || {};
+      meta.entries[id] = { ...previous, deletedAt: previous.deletedAt || validIso(version), purgedAt: previous.purgedAt || validIso(version) };
+    }
+    return { markers, meta, rawMeta, trash: Array.isArray(result[TRASH_KEY]) ? result[TRASH_KEY] : [] };
   }
 
   function normalizeCloudPayload(payload) {
     if (!payload) {
-      return { schemaVersion: SCHEMA_VERSION, markers: [], versions: {}, tombstones: {} };
+      return { schemaVersion: SCHEMA_VERSION, markers: [], versions: {}, tombstones: {}, purges: {} };
     }
     if (Number(payload.schemaVersion) !== SCHEMA_VERSION) {
       const error = new Error("cloud_schema_unsupported");
@@ -167,7 +206,8 @@
       schemaVersion: SCHEMA_VERSION,
       markers: Array.isArray(payload.markers) ? payload.markers.filter((marker) => marker?.id) : [],
       versions: payload.versions && typeof payload.versions === "object" && !Array.isArray(payload.versions) ? payload.versions : {},
-      tombstones: payload.tombstones && typeof payload.tombstones === "object" && !Array.isArray(payload.tombstones) ? payload.tombstones : {}
+      tombstones: payload.tombstones && typeof payload.tombstones === "object" && !Array.isArray(payload.tombstones) ? payload.tombstones : {},
+      purges: payload.purges && typeof payload.purges === "object" && !Array.isArray(payload.purges) ? payload.purges : {}
     };
   }
 
@@ -227,7 +267,11 @@
   function mergeStates(local, cloud) {
     const localMap = localEvents(local);
     const cloudMap = cloudEvents(cloud);
-    const ids = new Set([...localMap.keys(), ...cloudMap.keys()]);
+    const purges = { ...(cloud.purges || {}) };
+    for (const [id, entry] of Object.entries(local.meta.entries || {})) {
+      if (entry?.purgedAt && (!purges[id] || compareIso(entry.purgedAt, purges[id]) > 0)) purges[id] = validIso(entry.purgedAt);
+    }
+    const ids = new Set([...localMap.keys(), ...cloudMap.keys(), ...Object.keys(purges)]);
     const markers = [];
     const meta = emptyMeta();
     const versions = {};
@@ -239,7 +283,13 @@
     for (const id of ids) {
       const localEvent = localMap.get(id);
       const cloudEvent = cloudMap.get(id);
-      const chosen = chooseEvent(localEvent, cloudEvent);
+      let chosen = chooseEvent(localEvent, cloudEvent);
+      if (purges[id]) {
+        // Permanent deletion wins even if an offline device edited its stale
+        // copy later. Retain only ID + versions, never marker content.
+        const version = [purges[id], localEvent?.version, cloudEvent?.version].filter(Boolean).sort((a,b) => compareIso(b,a))[0];
+        chosen = { id, deleted: true, version: validIso(version), marker: null };
+      }
       if (!chosen) continue;
 
       if (chosen === localEvent && chosen !== cloudEvent) fromLocal += 1;
@@ -248,7 +298,7 @@
       if (chosen.deleted) {
         deleted += 1;
         tombstones[id] = chosen.version;
-        meta.entries[id] = { updatedAt: null, deletedAt: chosen.version };
+        meta.entries[id] = { updatedAt: null, deletedAt: chosen.version, ...(purges[id] ? { purgedAt: purges[id] } : {}) };
       } else {
         markers.push(chosen.marker);
         versions[id] = chosen.version;
@@ -265,7 +315,7 @@
     return {
       markers,
       meta,
-      cloudCore: { schemaVersion: SCHEMA_VERSION, markers, versions, tombstones },
+      cloudCore: { schemaVersion: SCHEMA_VERSION, markers, versions, tombstones, purges },
       stats: { live: markers.length, tombstones: deleted, fromLocal, fromCloud }
     };
   }
@@ -276,7 +326,8 @@
       schemaVersion: SCHEMA_VERSION,
       markers: normalized.markers,
       versions: normalized.versions,
-      tombstones: normalized.tombstones
+      tombstones: normalized.tombstones,
+      purges: normalized.purges
     };
   }
 
@@ -294,6 +345,9 @@
         meta.entries[id] = { updatedAt: entry?.updatedAt || null, deletedAt };
       }
     }
+    for (const [id, purgedAt] of Object.entries(cloud.purges || {})) {
+      meta.entries[id] = { ...(meta.entries[id] || {}), purgedAt: validIso(purgedAt), deletedAt: meta.entries[id]?.deletedAt || validIso(purgedAt) };
+    }
     return { markers: cloud.markers, meta };
   }
 
@@ -309,45 +363,218 @@
     return normalizeCloudPayload(combined);
   }
 
-  async function applyMergedLocal(merged, currentLocal) {
+  async function applyMergedLocal(merged, currentLocal, generation) {
     const markersChanged = canonicalString(currentLocal.markers) !== canonicalString(merged.markers);
-    const metaChanged = canonicalString(currentLocal.meta) !== canonicalString(merged.meta);
-    if (!markersChanged && !metaChanged) return false;
-
-    if (markersChanged) pendingAppliedSignatures.add(markersSignature(merged.markers));
-    await browser.storage.local.set({
-      [MARKER_KEY]: merged.markers,
-      [META_KEY]: merged.meta
-    });
+    const metaChanged = canonicalString(currentLocal.rawMeta) !== canonicalString(merged.meta);
+    const live = new Set(merged.markers.map(m => m.id));
+    const permanent = merged.cloudCore.purges || {};
+    const trash = currentLocal.trash.filter(m => !live.has(m.id) && !permanent[m.id] && Date.parse(m.deletedAt) > Date.now() - TRASH_TTL);
+    const retained = new Set(trash.map(m => m.id));
+    for (const marker of currentLocal.markers) {
+      if (!live.has(marker.id) && !permanent[marker.id] && !retained.has(marker.id)) {
+        trash.push({ ...marker, deletedAt: merged.meta.entries[marker.id]?.deletedAt || nowIso() });
+      }
+    }
+    if (!markersChanged && !metaChanged && canonicalString(trash) === canonicalString(currentLocal.trash)) return false;
+    guard(generation);
+    await browser.storage.local.set({ [MARKER_KEY]: merged.markers, [META_KEY]: merged.meta, [TRASH_KEY]: trash });
+    guard(generation);
     return true;
+  }
+
+  function adjustedMarker(marker, delta) {
+    const value = marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime;
+    if (value == null || !Number.isFinite(Number(value)) || !Number.isFinite(Number(delta))) return null;
+    const current = Number(value);
+    let next = Math.max(0, current + Number(delta));
+    const duration = marker.timeline?.duration;
+    if (!(marker.platform === "twitch" && marker.mediaType === "live") && duration != null && Number.isFinite(Number(duration)) && Number(duration) >= 0) next = Math.min(next, Number(duration));
+    const updated = { ...marker, positionSeconds: next, timeline: { ...marker.timeline,
+      estimatedVodPosition: next,
+      manualAdjustmentSeconds: Number(marker.timeline?.manualAdjustmentSeconds || 0) + next - current
+    } };
+    if (marker.vodResolution?.resolvedPositionSeconds != null) updated.vodResolution = { ...marker.vodResolution, resolvedPositionSeconds: next };
+    return updated;
+  }
+
+  async function mutate(message) {
+    const result = await withDataLock(async () => {
+      const local = await readLocalState();
+      const stored = await browser.storage.local.get([TRASH_KEY, PURGE_KEY]);
+      let markers = local.markers.slice();
+      const meta = { schemaVersion: SCHEMA_VERSION, entries: { ...local.meta.entries } };
+      let trash = Array.isArray(stored[TRASH_KEY]) ? stored[TRASH_KEY].filter(item => Date.parse(item.deletedAt) > Date.now() - TRASH_TTL) : [];
+      const pending = { ...(stored[PURGE_KEY] || {}) };
+      const ids = new Set((message.ids || (message.id ? [message.id] : [])).filter(Boolean));
+      const old = new Map(markers.map(m => [m.id, m]));
+      let output;
+      switch (message.op) {
+        case "add": {
+          const marker = message.marker;
+          if (!marker?.id || old.has(marker.id) || meta.entries[marker.id]?.deletedAt) throw new Error("marker_id_conflict");
+          output = globalThis.__VTM_MEDIA__?.assignSession(marker, markers) || marker;
+          markers.push(output);
+          break;
+        }
+        case "update":
+        case "adjust": {
+          const index = markers.findIndex(m => m.id === message.id);
+          if (index < 0) return { output: null, changed: false };
+          const marker = markers[index];
+          output = message.op === "adjust" ? adjustedMarker(marker, message.delta) : { ...marker, ...message.patch, id: marker.id };
+          if (!output) return { output: null, changed: false };
+          markers[index] = output;
+          break;
+        }
+        case "delete": {
+          output = markers.filter(m => ids.has(m.id));
+          markers = markers.filter(m => !ids.has(m.id));
+          const deleted = new Set(output.map(m => m.id));
+          trash = [...trash.filter(m => !deleted.has(m.id)), ...output.map(m => ({ ...m, deletedAt: nowIso() }))];
+          break;
+        }
+        case "restore": {
+          output = [];
+          for (const item of trash) {
+            if (!ids.has(item.id) || old.has(item.id) || pending[item.id] || meta.entries[item.id]?.purgedAt) continue;
+            const { deletedAt, ...marker } = item;
+            markers.push(marker);
+            output.push(marker);
+          }
+          const restored = new Set(output.map(m => m.id));
+          trash = trash.filter(m => !restored.has(m.id));
+          break;
+        }
+        case "pruneTrash":
+          output = trash;
+          break;
+        case "purge": {
+          const removed = trash.filter(m => ids.has(m.id) && !old.has(m.id));
+          const removedIds = new Set(removed.map(m => m.id));
+          trash = trash.filter(m => !removedIds.has(m.id));
+          for (const id of removedIds) {
+            const previous = meta.entries[id] || {};
+            const deletedAt = previous.deletedAt || nextVersionIso(previous);
+            meta.entries[id] = { updatedAt: null, deletedAt, purgedAt: deletedAt };
+            pending[id] = deletedAt;
+          }
+          output = { purged: removedIds.size, pending: Object.keys(pending).length, synced: false };
+          break;
+        }
+        case "import": {
+          if (!globalThis.__VTM_IMPORT__) throw new Error("import_utilities_unavailable");
+          let incoming = Array.isArray(message.incoming) ? message.incoming : [];
+          // A file read may overlap deletion. A recently deleted matching record
+          // is not re-created by that already-running import.
+          let skipped = 0;
+          if (message.startedAt) {
+            const startedAt = Number(message.startedAt);
+            const recent = trash.filter(m => Date.parse(m.deletedAt) >= startedAt);
+            const baseline = Array.isArray(message.baseline) ? message.baseline : [];
+            const removed = baseline.filter(item => !old.has(item.id) && meta.entries[item.id]?.deletedAt && Date.parse(meta.entries[item.id].deletedAt) >= startedAt);
+            const utils = globalThis.__VTM_IMPORT__;
+            incoming = incoming.filter(candidate => {
+              const pool = [...markers, ...recent, candidate];
+              const identity = utils.mediaIdentity(candidate, pool);
+              const seconds = utils.timelineSecond(candidate);
+              const match = seconds !== null && (
+                recent.some(m => utils.mediaIdentity(m, pool) === identity && utils.timelineSecond(m) === seconds) ||
+                removed.some(m => m.identity === identity && m.seconds === seconds)
+              );
+              if (match) skipped++;
+              return !match;
+            });
+          }
+          const merged = globalThis.__VTM_IMPORT__.mergeMarkers(markers, incoming);
+          markers = merged.markers;
+          output = { ...merged.stats, skipped: merged.stats.skipped + skipped };
+          break;
+        }
+        default: throw new Error("unknown_marker_operation");
+      }
+
+      const next = new Map(markers.map(m => [m.id, m]));
+      let changed = false;
+      for (const [id, marker] of next) {
+        if (!old.has(id) || canonicalString(old.get(id)) !== canonicalString(marker)) {
+          meta.entries[id] = { updatedAt: nextVersionIso(meta.entries[id]), deletedAt: null };
+          changed = true;
+        }
+      }
+      for (const id of old.keys()) {
+        if (!next.has(id)) {
+          const previous = meta.entries[id] || {};
+          meta.entries[id] = { updatedAt: previous.updatedAt || null, deletedAt: nextVersionIso(previous) };
+          changed = true;
+        }
+      }
+      // One storage call commits all related state, not three independently
+      // racing read/modify/write operations.
+      const commit = { [MARKER_KEY]: markers, [META_KEY]: meta, [TRASH_KEY]: trash, [PURGE_KEY]: pending };
+      if (changed || canonicalString(meta) !== canonicalString(local.rawMeta) ||
+          canonicalString(trash) !== canonicalString(stored[TRASH_KEY] || []) ||
+          canonicalString(pending) !== canonicalString(stored[PURGE_KEY] || {})) {
+        await browser.storage.local.set(commit);
+      }
+      return { output, changed: changed || message.op === "purge" };
+    });
+    if (result.changed) {
+      if (syncPromise) syncAgain = true;
+      await scheduleSync().catch(error => console.warn("[VTM Sync] schedule failed", error));
+    }
+    if (message.op === "purge" && result.output.pending) {
+      try {
+        const config = await getConfig();
+        if (config.enabled && (await ns.auth.getState()).connected) {
+          const generation = ns.auth.getGeneration();
+          await runSync("purge");
+          let pending = (await browser.storage.local.get(PURGE_KEY))[PURGE_KEY] || {};
+          // If a sync already took its snapshot before the purge, run again
+          // instead of incorrectly treating its successful result as this purge.
+          if (Object.keys(pending).length && generation === ns.auth.getGeneration()) {
+            await runSync("purge-retry");
+            pending = (await browser.storage.local.get(PURGE_KEY))[PURGE_KEY] || {};
+          }
+          result.output.pending = Object.keys(pending).length;
+          result.output.synced = !result.output.pending;
+        }
+      } catch (error) {
+        result.output.error = serializeError(error);
+      }
+    }
+    return result.output;
   }
 
   async function hasDataCollectionConsent() {
     try {
-      return await browser.permissions.contains({ data_collection: DATA_COLLECTION_TYPES });
-    } catch {
-      return true;
-    }
+      const all = await browser.permissions.getAll();
+      if (!Object.prototype.hasOwnProperty.call(all || {}, "data_collection")) return false;
+      return (await browser.permissions.contains({ data_collection: DATA_COLLECTION_TYPES })) === true;
+    } catch { return false; }
+  }
+  function consentError() {
+    const error = new Error("data_collection_permission_missing");
+    error.code = "data_collection_permission_missing";
+    return error;
   }
 
-  async function syncOnce(reason = "manual") {
+  async function syncOnce(reason = "manual", generation = ns.auth.getGeneration()) {
+    guard(generation);
     const config = await getConfig();
     const authState = await ns.auth.getState();
+    guard(generation);
     if (!(await hasDataCollectionConsent())) {
-      await saveConfig({ enabled: false, lastError: { code: "data_collection_permission_missing", message: "data_collection_permission_missing", at: nowIso() } });
-      await ns.auth.clearLocalAuth();
-      const error = new Error("data_collection_permission_missing");
-      error.code = "data_collection_permission_missing";
-      throw error;
+      guard(generation);
+      throw consentError();
     }
+    guard(generation);
     if (!config.enabled || !authState.connected) {
       const error = new Error("not_connected");
       error.code = "not_connected";
       throw error;
     }
-
-    const local = await readLocalState();
-    const remote = await ns.drive.readSyncFile();
+    const remote = await ns.drive.readSyncFile(generation);
+    guard(generation);
     const sourcePayloads = remote.exists
       ? (Array.isArray(remote.sources) && remote.sources.length
         ? remote.sources.map((source) => source.payload)
@@ -356,8 +583,15 @@
     // Merge every same-name appData file before local/cloud reconciliation.
     // This protects against two devices both creating the first sync file at once.
     const cloud = mergeCloudPayloads(sourcePayloads);
-    const merged = mergeStates(local, cloud);
-    const localChanged = await applyMergedLocal(merged, local);
+    const { merged, localChanged, pending } = await withDataLock(async () => {
+      guard(generation);
+      const local = await readLocalState();
+      const pending = (await browser.storage.local.get(PURGE_KEY))[PURGE_KEY] || {};
+      guard(generation);
+      const merged = mergeStates(local, cloud);
+      const localChanged = await applyMergedLocal(merged, local, generation);
+      return { merged, localChanged, pending };
+    });
     const mergedCoreString = canonicalString(merged.cloudCore);
     // Compare against the primary write target, not the already-combined view.
     // If duplicate files contain unique records, this forces the primary file to
@@ -372,17 +606,49 @@
         updatedAt: nowIso(),
         deviceId: await getDeviceId()
       };
-      await ns.drive.createSyncFile(payload);
+      guard(generation);
+      await ns.drive.createSyncFile(payload, generation);
       uploaded = true;
-    } else if (mergedCoreString !== remoteCoreString) {
+    } else if (remote.uninitialized || mergedCoreString !== remoteCoreString) {
       const payload = {
         ...merged.cloudCore,
         app: "video-timeline-marker",
         updatedAt: nowIso(),
         deviceId: await getDeviceId()
       };
-      await ns.drive.updateSyncFile(remote.file.id, payload, remote.etag);
+      guard(generation);
+      await ns.drive.updateSyncFile(remote.file.id, payload, remote.etag, generation);
       uploaded = true;
+    }
+
+    // Remove purged marker content from every duplicate file. Keep tombstones
+    // in every rewritten source; failure leaves the persistent intent intact.
+    const purgeIds = Object.keys(merged.cloudCore.purges || {});
+    for (const source of (remote.sources || [])) {
+      if (source.file?.id === remote.file?.id) continue;
+      if (!purgeIds.length && !source.uninitialized) continue;
+      const payload = normalizeCloudPayload(source.payload);
+      const filtered = { ...payload, markers: payload.markers.filter(m => !purgeIds.includes(m.id)),
+        versions: { ...payload.versions }, tombstones: { ...payload.tombstones }, purges: { ...payload.purges } };
+      for (const id of purgeIds) {
+        delete filtered.versions[id];
+        filtered.tombstones[id] = merged.cloudCore.tombstones[id];
+        filtered.purges[id] = merged.cloudCore.purges[id];
+      }
+      if (source.uninitialized || canonicalString(cloudCore(payload)) !== canonicalString(cloudCore(filtered))) {
+        const deviceId = await getDeviceId();
+        guard(generation);
+        await ns.drive.updateSyncFile(source.file.id, { ...filtered, app: "video-timeline-marker", updatedAt: nowIso(), deviceId }, source.etag, generation);
+      }
+    }
+    if (Object.keys(pending).length) {
+      await withDataLock(async () => {
+        guard(generation);
+        const latest = { ...((await browser.storage.local.get(PURGE_KEY))[PURGE_KEY] || {}) };
+        guard(generation);
+        for (const [id, version] of Object.entries(pending)) if (latest[id] === version) delete latest[id];
+        await browser.storage.local.set({ [PURGE_KEY]: latest });
+      });
     }
 
     const lastStats = {
@@ -392,57 +658,46 @@
       uploaded,
       duplicateCloudFiles: remote.duplicates || 0
     };
-    await saveConfig({ lastSyncAt: nowIso(), lastError: null, lastStats });
+    guard(generation);
+    await saveConfig({ lastSyncAt: nowIso(), lastError: null, lastStats }, generation);
     return lastStats;
   }
 
   async function purgeMarkers(markerIds = []) {
-    const ids = new Set((Array.isArray(markerIds) ? markerIds : []).filter(Boolean));
-    if (!ids.size) return { purged: 0, synced: false };
-    const local = await readLocalState();
-    const meta = { schemaVersion: SCHEMA_VERSION, entries: { ...(local.meta.entries || {}) } };
-    for (const id of ids) delete meta.entries[id];
-    await browser.storage.local.set({ [META_KEY]: meta });
-    let synced = false;
-    try {
-      const config = await getConfig();
-      const authState = await ns.auth.getState();
-      if (config.enabled && authState.connected) {
-        const remote = await ns.drive.readSyncFile();
-        if (remote.exists && remote.payload) {
-          const payload = normalizeCloudPayload(remote.payload);
-          payload.markers = payload.markers.filter(marker => !ids.has(marker.id));
-          for (const id of ids) { delete payload.versions[id]; delete payload.tombstones[id]; }
-          await ns.drive.updateSyncFile(remote.file.id, { ...payload, app: "video-timeline-marker", updatedAt: nowIso(), deviceId: await getDeviceId() }, remote.etag);
-          synced = true;
-        }
-      }
-    } catch (error) {
-      console.warn("[VTM Sync] permanent purge cloud update failed", error);
-    }
-    return { purged: ids.size, synced };
+    return mutate({ op: "purge", ids: markerIds });
   }
 
   async function runSync(reason = "manual") {
-    if (syncPromise) return syncPromise;
+    const generation = ns.auth.getGeneration();
+    if (syncPromise) {
+      if (syncGeneration === generation) { syncAgain = true; return syncPromise; }
+      try { await syncPromise; } catch {}
+      guard(generation);
+      return runSync(reason);
+    }
+    syncGeneration = generation;
     syncPromise = (async () => {
       let lastError = null;
       for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
-          return await syncOnce(reason);
+          guard(generation);
+          return await syncOnce(reason, generation);
         } catch (error) {
           lastError = error;
-          if (error?.code !== "precondition_failed") break;
+          if (generation !== ns.auth.getGeneration() || error?.code !== "precondition_failed") break;
         }
       }
-
-      const code = lastError?.code || "sync_failed";
-      await saveConfig({
-        lastError: { code, message: String(lastError?.message || code), at: nowIso() }
-      });
+      if (generation === ns.auth.getGeneration()) {
+        await saveConfig({ lastError: serializeError(lastError) }, generation);
+      }
       throw lastError;
     })().finally(() => {
       syncPromise = null;
+      syncGeneration = null;
+      if (syncAgain) {
+        syncAgain = false;
+        void scheduleSync().catch(error => console.warn("[VTM Sync] reschedule failed", error));
+      }
     });
     return syncPromise;
   }
@@ -466,54 +721,10 @@
     }
   }
 
-  async function recordMarkerChange(change) {
-    const nextMarkers = Array.isArray(change.newValue) ? change.newValue : [];
-    const signature = markersSignature(nextMarkers);
-    if (pendingAppliedSignatures.has(signature)) {
-      pendingAppliedSignatures.delete(signature);
-      return;
-    }
-
-    const oldMarkers = Array.isArray(change.oldValue) ? change.oldValue : [];
-    const oldMap = new Map(oldMarkers.filter((m) => m?.id).map((m) => [m.id, m]));
-    const newMap = new Map(nextMarkers.filter((m) => m?.id).map((m) => [m.id, m]));
-    const result = await browser.storage.local.get(META_KEY);
-    const stored = result[META_KEY];
-    const meta = stored && typeof stored === "object" && !Array.isArray(stored)
-      ? { schemaVersion: SCHEMA_VERSION, entries: { ...(stored.entries || {}) } }
-      : emptyMeta();
-    const changedAt = nowIso();
-    let touched = false;
-
-    for (const [id, marker] of newMap) {
-      const oldMarker = oldMap.get(id);
-      if (!oldMarker || canonicalString(oldMarker) !== canonicalString(marker)) {
-        const previous = meta.entries[id] || {};
-        meta.entries[id] = { updatedAt: nextVersionIso(previous, changedAt), deletedAt: null };
-        touched = true;
-      } else if (!meta.entries[id]) {
-        meta.entries[id] = { updatedAt: markerTimestamp(marker), deletedAt: null };
-        touched = true;
-      }
-    }
-
-    for (const [id] of oldMap) {
-      if (!newMap.has(id)) {
-        const previous = meta.entries[id] || {};
-        meta.entries[id] = {
-          updatedAt: previous.updatedAt || null,
-          deletedAt: nextVersionIso(previous, changedAt)
-        };
-        touched = true;
-      }
-    }
-
-    if (touched) await browser.storage.local.set({ [META_KEY]: meta });
-    await scheduleSync();
-  }
-
+  // Version metadata is committed by mutate(), not storage.onChanged.
+  // This avoids double-versioning a sync commit or losing concurrent entries.
   async function getStatus() {
-    const [config, authState, local] = await Promise.all([getConfig(), ns.auth.getState(), readLocalState()]);
+    const [config, authState, local, pending] = await Promise.all([getConfig(), ns.auth.getState(), withDataLock(readLocalState), browser.storage.local.get(PURGE_KEY)]);
     let tombstones = 0;
     for (const entry of Object.values(local.meta.entries || {})) if (entry?.deletedAt) tombstones += 1;
     return {
@@ -523,36 +734,44 @@
       scope: authState.scope,
       markerCount: local.markers.length,
       tombstoneCount: tombstones,
+      pendingPurgeCount: Object.keys(pending[PURGE_KEY] || {}).length,
       syncing: Boolean(syncPromise)
     };
   }
 
   async function connect() {
-    ns.auth.validateClientId(ns.auth.DEFAULT_CLIENT_ID);
-    await saveConfig({ lastError: null });
-
+    if (disconnectInProgress) await disconnectInProgress.catch(() => {});
+    const generation = ns.auth.invalidateSession();
     try {
-      await ns.auth.connect();
+      await withLifecycle(async () => {
+        guard(generation);
+        if (!await hasDataCollectionConsent()) throw consentError();
+        guard(generation);
+        await saveConfig({ enabled: false, lastError: null }, generation);
+      });
+      await ns.auth.connect(generation);
+      guard(generation);
+      if (!await hasDataCollectionConsent()) throw consentError();
+      await saveConfig({ enabled: true, lastError: null }, generation);
     } catch (error) {
       const authError = serializeError(error, "oauth_connect_failed");
-      await saveConfig({ enabled: false, lastError: authError });
+      if (generation === ns.auth.getGeneration()) await saveConfig({ enabled: false, lastError: authError }, generation);
       return { status: await getStatus(), authError };
     }
-
-    await saveConfig({ enabled: true, lastError: null });
-
     let syncError = null;
-    try {
-      await runSync("connect");
-    } catch (error) {
-      syncError = serializeError(error, "sync_failed");
-    }
+    try { await runSync("connect"); } catch (error) { syncError = serializeError(error, "sync_failed"); }
     return { status: await getStatus(), syncError };
   }
 
   async function disconnect() {
-    await ns.auth.disconnect();
-    await saveConfig({ enabled: false, lastError: null, lastSyncAt: null, lastStats: null });
+    // disconnect() invalidates synchronously before awaiting token revocation.
+    if (disconnectInProgress) { await disconnectInProgress; return getStatus(); }
+    const authTask = ns.auth.disconnect();
+    const generation = ns.auth.getGeneration();
+    const localDrain = dataQueue;
+    const task = Promise.all([authTask, localDrain.then(() => saveConfig({ enabled: false, lastError: null, lastSyncAt: null, lastStats: null }, generation))]);
+    disconnectInProgress = task;
+    try { await task; } finally { if (disconnectInProgress === task) disconnectInProgress = null; }
     return getStatus();
   }
 
@@ -566,9 +785,6 @@
 
   browser.storage.onChanged.addListener((changes, areaName) => {
     if (areaName !== "local") return;
-    if (changes[MARKER_KEY]) {
-      recordMarkerChange(changes[MARKER_KEY]).catch((error) => console.warn("[VTM Sync] marker change tracking failed", error));
-    }
     if (changes[CONFIG_KEY]) {
       const next = { ...defaultConfig(), ...(changes[CONFIG_KEY].newValue || {}) };
       configurePeriodicAlarm(next).catch((error) => console.warn("[VTM Sync] alarm update failed", error));
@@ -594,13 +810,16 @@
   browser.permissions?.onRemoved?.addListener((removed) => {
     const removedTypes = Array.isArray(removed?.data_collection) ? removed.data_collection : [];
     if (!removedTypes.some((type) => DATA_COLLECTION_TYPES.includes(type))) return;
+    const clearing = ns.auth.clearLocalAuth();
+    const generation = ns.auth.getGeneration();
     Promise.all([
-      ns.auth.clearLocalAuth(),
-      saveConfig({ enabled: false, lastError: null, lastSyncAt: null, lastStats: null })
+      clearing,
+      dataQueue.then(() => saveConfig({ enabled: false, lastError: null, lastSyncAt: null, lastStats: null }, generation))
     ]).catch((error) => console.warn("[VTM Sync] failed to stop after data permission removal", error));
   });
 
   browser.runtime.onMessage.addListener((message) => {
+    if (message?.type === "VTM_MARKER_MUTATE") return mutate(message);
     if (message?.type === "VTM_SYNC_GET_STATUS") return getStatus();
     if (message?.type === "VTM_SYNC_UPDATE_SETTINGS") return updateSettings(message.settings || {});
     if (message?.type === "VTM_SYNC_CONNECT") return connect();

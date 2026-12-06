@@ -16,6 +16,42 @@
   const REVOKE_ENDPOINT = "https://oauth2.googleapis.com/revoke";
 
   let accessTokenCache = null;
+  let generation = 0;
+  let controller = new AbortController();
+  let authWrites = Promise.resolve();
+  function getGeneration() { return generation; }
+  function assertGeneration(expected) {
+    if (expected !== generation) {
+      const error = new Error("oauth_session_changed");
+      error.code = "oauth_session_changed";
+      throw error;
+    }
+  }
+  function signalFor(expected) { assertGeneration(expected); return controller.signal; }
+  async function requireConsent(expected) {
+    assertGeneration(expected);
+    let allowed = false;
+    try {
+      const all = await browser.permissions.getAll();
+      if (Object.prototype.hasOwnProperty.call(all || {}, "data_collection")) {
+        allowed = (await browser.permissions.contains({ data_collection: ["authenticationInfo","websiteActivity","websiteContent"] })) === true;
+      }
+    } catch {}
+    assertGeneration(expected);
+    if (!allowed) { const error = new Error("data_collection_permission_missing"); error.code = error.message; throw error; }
+  }
+  function invalidateSession() {
+    generation++;
+    controller.abort();
+    controller = new AbortController();
+    accessTokenCache = null;
+    return generation;
+  }
+  function withAuthWrite(task) {
+    const result = authWrites.then(task);
+    authWrites = result.catch(() => {});
+    return result;
+  }
 
   function nowIso() {
     return new Date().toISOString();
@@ -63,11 +99,16 @@
   }
 
 
-  async function saveAuth(patch) {
-    const current = await getStoredAuth();
-    const next = { ...current, ...patch };
-    await browser.storage.local.set({ [AUTH_KEY]: next });
-    return next;
+  async function saveAuth(patch, expected) {
+    return withAuthWrite(async () => {
+      assertGeneration(expected);
+      const current = await getStoredAuth();
+      assertGeneration(expected);
+      const next = { ...current, ...patch };
+      await browser.storage.local.set({ [AUTH_KEY]: next });
+      assertGeneration(expected);
+      return next;
+    });
   }
 
   function setAccessToken(token, expiresInSeconds) {
@@ -86,8 +127,10 @@
     accessTokenCache = null;
   }
 
-  async function postToken(params) {
+  async function postToken(params, expected) {
+    await requireConsent(expected);
     const response = await fetch(TOKEN_ENDPOINT, {
+      signal: signalFor(expected),
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
       body: new URLSearchParams({ ...params, client_secret: DEFAULT_CLIENT_SECRET })
@@ -100,6 +143,7 @@
       payload = {};
     }
 
+    assertGeneration(expected);
     if (!response.ok) {
       const error = new Error(payload?.error_description || payload?.error || `token_http_${response.status}`);
       error.code = payload?.error || `token_http_${response.status}`;
@@ -112,13 +156,9 @@
 
   function isNativeCallbackCompatibilityFailure(error) {
     const message = String(error?.message || error || "");
-    // Zen and some Firefox derivatives can complete Google consent but fail to
-    // hand the special loopback callback back to launchWebAuthFlow().  In those
-    // builds the API commonly rejects with this generic message even though the
-    // user did not actually cancel.  Retry once in the controlled-tab fallback.
-    return /user cancelled or denied access/i.test(message)
-      || /redirect(?:_uri| uri).*(invalid|not permitted|not allowed|mismatch)/i.test(message)
-      || /authorization.*(?:cancelled|canceled|denied)/i.test(message);
+    // Do not reinterpret an explicit or ambiguous user cancellation as consent.
+    if (/cancel|denied|abort/i.test(message)) return false;
+    return /redirect(?:_uri| uri).*(invalid|not permitted|not allowed|mismatch)/i.test(message);
   }
 
   function oauthLaunchError(error, code = "oauth_launch_failed") {
@@ -128,7 +168,8 @@
     return wrapped;
   }
 
-  async function launchAuthorizationTabFallback(authUrl, redirectUri) {
+  async function launchAuthorizationTabFallback(authUrl, redirectUri, expected) {
+    const signal = signalFor(expected);
     if (!browser.webNavigation?.onBeforeNavigate || !browser.tabs?.create || !browser.tabs?.update) {
       throw oauthLaunchError("OAuth compatibility fallback is unavailable", "oauth_fallback_unavailable");
     }
@@ -141,6 +182,7 @@
 
     return new Promise((resolve, reject) => {
       const cleanup = () => {
+        signal.removeEventListener("abort", onAbort);
         if (timeoutId !== null) {
           clearTimeout(timeoutId);
           timeoutId = null;
@@ -169,6 +211,10 @@
         await closeAuthTab();
         reject(error);
       };
+
+      const onAbort = () => { void finishReject(oauthLaunchError("OAuth session changed", "oauth_session_changed")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) { onAbort(); return; }
 
       const onBeforeNavigate = (details) => {
         if (settled || details.frameId !== 0 || details.tabId !== authTabId) return;
@@ -201,7 +247,10 @@
           const tab = await browser.tabs.create({ url: "about:blank", active: true });
           authTabId = tab.id;
           if (!Number.isInteger(authTabId)) throw new Error("OAuth tab has no id");
+          if (settled || signal.aborted) { await closeAuthTab(); return; }
+          assertGeneration(expected);
           await browser.tabs.update(authTabId, { url: authUrl });
+          if (settled || signal.aborted) return;
           timeoutId = setTimeout(() => {
             void finishReject(oauthLaunchError("OAuth compatibility flow timed out", "oauth_timeout"));
           }, 10 * 60 * 1000);
@@ -212,9 +261,10 @@
     });
   }
 
-  async function launchAuthorizationFlow(authUrl, redirectUri) {
+  async function launchAuthorizationFlow(authUrl, redirectUri, expected) {
+    assertGeneration(expected);
     if (typeof browser.identity?.launchWebAuthFlow !== "function") {
-      return launchAuthorizationTabFallback(authUrl, redirectUri);
+      return launchAuthorizationTabFallback(authUrl, redirectUri, expected);
     }
     try {
       // Firefox's public WebExtension schema accepts only {url, interactive} here.
@@ -228,14 +278,16 @@
       // Zen and a few Firefox derivatives can let Google consent finish, then reject
       // the identity promise with a generic cancellation/denial message because the
       // loopback callback was not captured. Retry once with a controlled normal tab.
+      assertGeneration(expected);
       if (isNativeCallbackCompatibilityFailure(error)) {
-        return launchAuthorizationTabFallback(authUrl, redirectUri);
+        return launchAuthorizationTabFallback(authUrl, redirectUri, expected);
       }
-      throw oauthLaunchError(error);
+      throw oauthLaunchError(error, /cancel|denied|abort/i.test(String(error?.message || error)) ? "oauth_user_cancelled" : "oauth_launch_failed");
     }
   }
 
-  async function connect() {
+  async function connect(expected = getGeneration()) {
+    assertGeneration(expected);
     const clientId = validateClientId(DEFAULT_CLIENT_ID);
     const redirectUri = getRedirectUri();
     const verifier = randomBase64Url(64).slice(0, 96);
@@ -257,7 +309,9 @@
     // the normal first-party connect flow and are omitted to avoid provider-specific
     // invalid_request failures.
 
-    const resultUrl = await launchAuthorizationFlow(authUrl.toString(), redirectUri);
+    assertGeneration(expected);
+    const resultUrl = await launchAuthorizationFlow(authUrl.toString(), redirectUri, expected);
+    assertGeneration(expected);
 
     const returned = new URL(resultUrl);
     const returnedState = returned.searchParams.get("state") || new URLSearchParams(returned.hash.replace(/^#/, "")).get("state");
@@ -290,7 +344,7 @@
       code_verifier: verifier,
       grant_type: "authorization_code",
       redirect_uri: redirectUri
-    });
+    }, expected);
 
     const grantedScopes = String(token.scope || "").split(/\s+/).filter(Boolean);
     if (!grantedScopes.includes(DRIVE_APPDATA_SCOPE)) {
@@ -311,7 +365,8 @@
       refreshToken: token.refresh_token,
       scope: token.scope || DRIVE_APPDATA_SCOPE,
       connectedAt: nowIso()
-    });
+    }, expected);
+    assertGeneration(expected);
 
     return {
       connected: true,
@@ -320,8 +375,10 @@
     };
   }
 
-  async function refreshAccessToken() {
+  async function refreshAccessToken(expected) {
+    assertGeneration(expected);
     const auth = await getStoredAuth();
+    assertGeneration(expected);
     const clientId = validateClientId(DEFAULT_CLIENT_ID);
     if (!auth.refreshToken) {
       const error = new Error("not_connected");
@@ -330,7 +387,8 @@
     }
 
     if (auth.clientId && auth.clientId !== clientId) {
-      await browser.storage.local.remove(AUTH_KEY);
+      await withAuthWrite(async () => { assertGeneration(expected); await browser.storage.local.remove(AUTH_KEY); });
+      assertGeneration(expected);
       invalidateAccessToken();
       const error = new Error("oauth_client_changed");
       error.code = "oauth_client_changed";
@@ -342,54 +400,54 @@
         client_id: clientId,
         refresh_token: auth.refreshToken,
         grant_type: "refresh_token"
-      });
+      }, expected);
+      assertGeneration(expected);
       setAccessToken(token.access_token, token.expires_in);
       if (token.refresh_token && token.refresh_token !== auth.refreshToken) {
-        await saveAuth({ refreshToken: token.refresh_token });
+        await saveAuth({ refreshToken: token.refresh_token }, expected);
       }
       return token.access_token;
     } catch (error) {
-      if (error?.code === "invalid_grant" || error?.code === "unauthorized_client") {
-        await browser.storage.local.remove(AUTH_KEY);
-        invalidateAccessToken();
+      if (expected === generation && (error?.code === "invalid_grant" || error?.code === "unauthorized_client")) {
+        await clearLocalAuth();
       }
       throw error;
     }
   }
 
   async function getAccessToken(options = {}) {
+    const expected = options.generation ?? getGeneration();
+    assertGeneration(expected);
     const forceRefresh = Boolean(options.forceRefresh);
     if (!forceRefresh && accessTokenCache?.token && accessTokenCache.expiresAt - Date.now() > 90_000) {
       return accessTokenCache.token;
     }
-    return refreshAccessToken();
+    return refreshAccessToken(expected);
   }
 
   async function clearLocalAuth() {
-    await browser.storage.local.remove(AUTH_KEY);
-    invalidateAccessToken();
+    invalidateSession();
+    await withAuthWrite(() => browser.storage.local.remove(AUTH_KEY));
     return { connected: false };
   }
 
   async function disconnect() {
-    const auth = await getStoredAuth();
-    const clientId = DEFAULT_CLIENT_ID;
-    const tokenForRevoke = auth.refreshToken || accessTokenCache?.token;
-
+    const cachedToken = accessTokenCache?.token;
+    invalidateSession();
+    const auth = await withAuthWrite(async () => {
+      const old = await getStoredAuth();
+      await browser.storage.local.remove(AUTH_KEY);
+      return old;
+    });
+    const tokenForRevoke = auth.refreshToken || cachedToken;
     if (tokenForRevoke) {
       try {
         await fetch(`${REVOKE_ENDPOINT}?token=${encodeURIComponent(tokenForRevoke)}`, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded" }
+          method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }
         });
-      } catch (error) {
-        console.warn("[VTM Sync] token revoke request failed", error);
-      }
+      } catch (error) { console.warn("[VTM Sync] token revoke request failed", error); }
     }
-
-    await browser.storage.local.remove(AUTH_KEY);
-    invalidateAccessToken();
-    return { connected: false, clientId: clientId || "" };
+    return { connected: false, clientId: DEFAULT_CLIENT_ID };
   }
 
   async function getState() {
@@ -414,6 +472,11 @@
     validateClientId,
     getRedirectUri,
     getState,
+    getGeneration,
+    assertGeneration,
+    requireConsent,
+    signalFor,
+    invalidateSession,
     connect,
     disconnect,
     clearLocalAuth,

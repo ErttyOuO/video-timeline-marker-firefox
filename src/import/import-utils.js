@@ -166,8 +166,9 @@
   function dateToIso(dateText) {
     const match = String(dateText || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!match) return null;
-    const iso = `${match[1]}-${match[2]}-${match[3]}T12:00:00.000Z`;
-    return Number.isNaN(new Date(iso).getTime()) ? null : iso;
+    const date = `${match[1]}-${match[2]}-${match[3]}`;
+    const parsed = new Date(date + "T00:00:00.000Z");
+    return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0,10) !== date ? null : date;
   }
 
   function markerId() {
@@ -181,6 +182,7 @@
 
     const lines = source.split("\n");
     const meta = {};
+    const version2 = lines[0].trim() === "VTM-TXT: 2";
     let firstTimestampIndex = -1;
     let headingSeen = false;
     let legacyFieldsSeen = false;
@@ -190,7 +192,7 @@
 
     for (let i = 0; i < lines.length; i += 1) {
       if (isHeadingLine(lines[i])) headingSeen = true;
-      const clock = parseClockDetails(lines[i]);
+      const clock = version2 && lines[i].trim() === "[--:--]" ? { seconds: null, estimated: false, style: "bracket" } : parseClockDetails(lines[i]);
       if (clock) {
         firstTimestampIndex = i;
         if (clock.estimated) legacyEstimatedSeen = true;
@@ -199,6 +201,14 @@
       }
       const parsed = splitLabelLine(lines[i]);
       if (!parsed) continue;
+      if (version2 && parsed.label === "VTM-Live-Session") {
+        try { const value = JSON.parse(parsed.value); if (typeof value === "string" && value.length <= 180) meta.liveSessionId = value; } catch {}
+        continue;
+      }
+      if (version2 && parsed.label === "VTM-Live-Started-At") {
+        try { const value = JSON.parse(parsed.value); if (typeof value === "string" && Number.isFinite(Date.parse(value))) meta.liveStartedAt = value; } catch {}
+        continue;
+      }
       const field = fieldForLabel(parsed.label);
       if (field) meta[field] = field === "originalUrl" ? unwrapMarkdownUrl(parsed.value) : parsed.value.trim();
     }
@@ -213,7 +223,9 @@
 
     const finalize = () => {
       if (!current) return;
-      current.note = current.noteLines.join("\n").trim();
+      if (version2 && current.encodedNote === undefined) throw createParseError("INVALID_NOTE", "Missing VTM-TXT v2 note");
+      current.note = version2 ? current.encodedNote : current.noteLines.join("\n").trim();
+      delete current.encodedNote;
       delete current.noteLines;
       markers.push(current);
       current = null;
@@ -221,7 +233,7 @@
     };
 
     for (let i = firstTimestampIndex; i < lines.length; i += 1) {
-      const clock = parseClockDetails(lines[i]);
+      const clock = version2 && lines[i].trim() === "[--:--]" ? { seconds: null, estimated: false, style: "bracket" } : parseClockDetails(lines[i]);
       if (clock) {
         finalize();
         current = {
@@ -238,6 +250,18 @@
       }
       if (!current) continue;
       const parsed = splitLabelLine(lines[i]);
+      if (version2) {
+        if (parsed?.label === "VTM-Note-JSON") {
+          try {
+            const decoded = JSON.parse(parsed.value);
+            if (typeof decoded !== "string" || current.encodedNote !== undefined) throw new Error("invalid note");
+            current.encodedNote = decoded;
+          } catch { throw createParseError("INVALID_NOTE", "Invalid VTM-TXT v2 note"); }
+        } else if (lines[i].trim()) {
+          throw createParseError("INVALID_NOTE", "Unexpected VTM-TXT v2 marker content");
+        }
+        continue;
+      }
       if (parsed && isNoteLabel(parsed.label)) {
         noteStarted = true;
         current.noteLines.push(parsed.value);
@@ -340,7 +364,8 @@
         originalUrl: rawUrl || canonicalUrl,
         canonicalUrl: canonicalUrl || rawUrl,
         publishedAt: isLive ? null : dateIso,
-        liveStartedAt: isLive ? dateIso : null,
+        liveStartedAt: isLive ? (parsed.meta.liveStartedAt || dateIso) : null,
+        ...(platform === "twitch" && isLive && parsed.meta.liveSessionId ? { liveSessionId: parsed.meta.liveSessionId } : {}),
         positionSeconds: item.seconds,
         accuracy,
         timeline: {
@@ -373,47 +398,39 @@
 
   function timelineSecond(marker) {
     const value = marker?.vodResolution?.resolvedPositionSeconds ?? marker?.positionSeconds ?? marker?.timeline?.playerCurrentTime;
-    const number = Number(value);
+    const number = value == null ? NaN : Number(value);
     return Number.isFinite(number) ? Math.max(0, Math.floor(number)) : null;
   }
 
-  function mediaIdentity(marker) {
+  function mediaIdentity(marker, allMarkers = []) {
+    if (globalThis.__VTM_MEDIA__) return globalThis.__VTM_MEDIA__.key(marker, allMarkers);
     const platform = String(marker?.platform || "unknown").toLowerCase();
-    const mediaId = String(marker?.mediaId || "").trim().toLowerCase();
-    if (mediaId) return `${platform}:id:${mediaId}`;
-    const url = normalizeCanonicalUrl(platform, marker?.mediaType, marker?.canonicalUrl || marker?.originalUrl || "").toLowerCase();
-    return `${platform}:url:${url}`;
+    const mediaId = String(marker?.mediaId || "").trim();
+    if (mediaId) return platform + ":id:" + (platform === "twitch" ? mediaId.toLowerCase() : mediaId);
+    return platform + ":url:" + normalizeCanonicalUrl(platform, marker?.mediaType, marker?.canonicalUrl || marker?.originalUrl || "");
   }
 
   function mergeMarkers(existing, incoming) {
-    const merged = existing.map((marker) => ({ ...marker }));
+    const merged = existing.map(marker => ({ ...marker }));
     const stats = { added: 0, updated: 0, skipped: 0, conflicts: 0 };
-
-    for (const candidate of incoming) {
-      const identity = mediaIdentity(candidate);
+    for (const raw of incoming) {
+      const candidate = globalThis.__VTM_MEDIA__?.assignSession(raw, merged) || raw;
+      const pool = [...merged, candidate];
+      const identity = mediaIdentity(candidate, pool);
       const seconds = timelineSecond(candidate);
-      const matches = merged.filter((marker) => mediaIdentity(marker) === identity && timelineSecond(marker) === seconds);
-      const exact = matches.find((marker) => String(marker.note || "").trim() === String(candidate.note || "").trim());
-      if (exact) {
-        stats.skipped += 1;
+      const matches = seconds === null ? [] : merged.filter(marker => mediaIdentity(marker, pool) === identity && timelineSecond(marker) === seconds);
+      const exact = matches.find(marker => String(marker.note || "").trim() === String(candidate.note || "").trim());
+      if (exact) { stats.skipped++; continue; }
+      const blank = matches.find(marker => !String(marker.note || "").trim());
+      if (blank && String(candidate.note || "").trim()) {
+        blank.note = String(candidate.note || "");
+        stats.updated++;
         continue;
       }
-      const blank = matches.find((marker) => !String(marker.note || "").trim());
-      const importedNote = String(candidate.note || "").trim();
-      if (blank && importedNote) {
-        blank.note = importedNote;
-        stats.updated += 1;
-        continue;
-      }
-      if (matches.length) {
-        // TXT has no stable marker ID. Same media + same second with different non-empty notes is preserved as a conflict.
-        stats.conflicts += 1;
-        continue;
-      }
+      if (matches.length) { stats.conflicts++; continue; }
       merged.push(candidate);
-      stats.added += 1;
+      stats.added++;
     }
-
     return { markers: merged, stats };
   }
 

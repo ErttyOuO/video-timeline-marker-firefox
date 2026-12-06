@@ -9,6 +9,15 @@ const IMPORT_REPORT_KEY = "vtm_last_import_report_v1";
 const GROUP_COLLAPSE_KEY = "vtm_popup_group_collapse_v1";
 const t = (key, substitutions) => browser.i18n.getMessage(key, substitutions) || key;
 let renderedGroups = [];
+let renderGeneration = 0;
+let dataConsentSupported = null;
+const dataConsentReady = Promise.resolve().then(() => browser.permissions.getAll())
+  .then(all => { dataConsentSupported = Object.prototype.hasOwnProperty.call(all || {}, "data_collection"); })
+  .catch(() => { dataConsentSupported = false; });
+function showOperationError(error) {
+  window.alert(t("operationFailed", [String(error?.message || error)]));
+}
+function handleOperation(task) { return Promise.resolve().then(task).catch(showOperationError); }
 let groupCollapseState = Object.create(null);
 let groupCollapseLoaded = false;
 let syncPanelOpen = false;
@@ -138,10 +147,7 @@ async function captureMarkerFromCurrentTab() {
       : { status: "not_needed", vodId: null, vodUrl: null, resolvedPositionSeconds: null }
   };
 
-  const markers = await getAll();
-  markers.push(marker);
-  await setAll(markers);
-  return { ok: true, marker };
+  return { ok: true, marker: await mutate("add", { marker }) };
 }
 
 function setSyncPanelOpen(open) {
@@ -155,6 +161,8 @@ function setSyncPanelOpen(open) {
 function applyLocale() {
   const language = browser.i18n.getUILanguage?.() || navigator.language || "en";
   document.documentElement.lang = language;
+  document.querySelectorAll("[data-i18n]").forEach(node => { node.textContent = t(node.dataset.i18n); });
+  document.querySelectorAll("[data-i18n-label]").forEach(node => { const value = t(node.dataset.i18nLabel); node.setAttribute("aria-label", value); node.title = value; });
   document.getElementById("popup-title").textContent = t("popupTitle");
   document.getElementById("popup-subtitle").textContent = t("popupSubtitle");
   document.getElementById("import-txt-label").textContent = t("importTxt");
@@ -224,6 +232,9 @@ function syncErrorText(error) {
     disallowed_useragent: "syncErrorUserAgent",
     data_collection_permission_missing: "syncErrorDataPermission",
     data_collection_permission_denied: "syncErrorDataPermission",
+    data_collection_unsupported: "syncConsentUnsupported",
+    data_collection_not_ready: "syncConsentNotReady",
+    oauth_session_changed: "syncErrorOauthCancelled",
     access_denied: "syncErrorAccessDenied",
     cloud_json_invalid: "syncErrorCloudInvalid",
     cloud_schema_unsupported: "syncErrorSchema",
@@ -290,7 +301,7 @@ function renderSyncStatus(status, transientError = null) {
   if (connectedPanel) connectedPanel.hidden = !connected;
   if (setup) setup.hidden = connected;
 
-  const effectiveError = transientError || status.lastError;
+  const effectiveError = transientError || status.lastError || (dataConsentSupported === false ? { code: "data_collection_unsupported" } : null);
   if (effectiveError) {
     badge.dataset.state = "error";
     badge.textContent = t("syncStatusError");
@@ -327,6 +338,8 @@ function renderSyncStatus(status, transientError = null) {
   } else {
     last.textContent = "";
   }
+  const pending = Number(status.pendingPurgeCount || 0);
+  if (pending) errorNode.textContent = [errorNode.textContent, t("purgePending")].filter(Boolean).join("\n");
 }
 
 async function loadSyncStatus({ refreshIfStale = false } = {}) {
@@ -352,21 +365,20 @@ async function loadSyncStatus({ refreshIfStale = false } = {}) {
 }
 
 async function connectGoogleDrive() {
+  // The permission request itself must be called directly within a user gesture.
+  // Feature detection was performed when the popup opened.
+  if (dataConsentSupported !== true) {
+    const status = await browser.runtime.sendMessage({ type: "VTM_SYNC_GET_STATUS" }).catch(() => null);
+    renderSyncStatus(status || { connected: false, enabled: false }, { code: dataConsentSupported === false ? "data_collection_unsupported" : "data_collection_not_ready" });
+    return;
+  }
   try {
-    const granted = await browser.permissions.request({
-      data_collection: ["authenticationInfo", "websiteActivity", "websiteContent"]
-    });
-    if (granted === false) {
-      const error = new Error("data_collection_permission_denied");
-      error.code = "data_collection_permission_denied";
-      const status = await browser.runtime.sendMessage({ type: "VTM_SYNC_GET_STATUS" }).catch(() => null);
-      renderSyncStatus(status || { connected: false, enabled: false }, error);
-      return;
-    }
+    const granted = await browser.permissions.request({ data_collection: ["authenticationInfo", "websiteActivity", "websiteContent"] });
+    if (granted !== true) throw new Error("data_collection_permission_denied");
   } catch (error) {
-    // 部分環境（例如 Firefox for Android）可能不支援 data_collection 權限 API：
-    // 此時不視為使用者拒絕，繼續走 Google 授權流程（Firefox 安裝時已顯示資料傳輸聲明）。
-    console.warn("[VTM Sync] data collection permission request unavailable; continuing", error);
+    const status = await browser.runtime.sendMessage({ type: "VTM_SYNC_GET_STATUS" }).catch(() => null);
+    renderSyncStatus(status || { connected: false, enabled: false }, { code: "data_collection_permission_denied" });
+    return;
   }
 
   setSyncBusy(true, "syncStatusConnecting");
@@ -423,7 +435,7 @@ async function disconnectGoogleDrive() {
 }
 
 function formatClock(value) {
-  const total = Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
+  const total = value != null && Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
   if (total === null) return "--:--";
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -451,25 +463,25 @@ function twitchTime(seconds) {
 
 function markerUrl(marker) {
   const seconds = marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime;
-  if (marker.platform === "youtube" && marker.mediaId && Number.isFinite(Number(seconds))) {
+  if (marker.platform === "youtube" && marker.mediaId && seconds != null && Number.isFinite(Number(seconds))) {
     return `https://www.youtube.com/watch?v=${encodeURIComponent(marker.mediaId)}&t=${Math.floor(Number(seconds))}s`;
   }
   if (marker.platform === "twitch") {
     const vodId = marker.vodResolution?.vodId || (marker.mediaType === "vod" ? marker.mediaId : null);
-    if (vodId && Number.isFinite(Number(seconds))) {
+    if (vodId && seconds != null && Number.isFinite(Number(seconds))) {
       return `https://www.twitch.tv/videos/${vodId}?t=${twitchTime(seconds)}`;
     }
   }
   return marker.canonicalUrl || marker.originalUrl || null;
 }
 
-function mediaGroupKey(marker) {
-  return `${marker.platform || "unknown"}:${marker.mediaId || marker.canonicalUrl || marker.originalUrl || "unknown"}`;
+function mediaGroupKey(marker, allMarkers = []) {
+  return globalThis.__VTM_MEDIA__.key(marker, allMarkers);
 }
 
 function markerTimelineSeconds(marker) {
   const value = marker?.vodResolution?.resolvedPositionSeconds ?? marker?.positionSeconds ?? marker?.timeline?.playerCurrentTime;
-  const seconds = Number(value);
+  const seconds = value == null ? NaN : Number(value);
   return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
 }
 
@@ -485,7 +497,7 @@ function compareMarkersByTimelineAsc(a, b) {
 function groupMarkers(markers) {
   const groups = new Map();
   for (const marker of markers) {
-    const key = mediaGroupKey(marker);
+    const key = mediaGroupKey(marker, markers);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(marker);
   }
@@ -509,8 +521,8 @@ async function getAll() {
   return Array.isArray(result[KEY]) ? result[KEY] : [];
 }
 
-async function setAll(markers) {
-  await browser.storage.local.set({ [KEY]: markers });
+function mutate(op, args = {}) {
+  return browser.runtime.sendMessage({ type: "VTM_MARKER_MUTATE", op, ...args });
 }
 
 async function loadGroupCollapseState() {
@@ -579,8 +591,7 @@ async function editNote(id) {
   if (!marker) return;
   const next = window.prompt(t("editNote"), marker.note || "");
   if (next === null) return;
-  marker.note = next.trim();
-  await setAll(all);
+  await mutate("update", { id, patch: { note: next.trim() } });
   await render();
 }
 
@@ -600,20 +611,21 @@ async function confirmAction({ title, message, confirmLabel, auto = false }) {
 }
 
 async function getTrash() { const result = await browser.storage.local.get(TRASH_KEY); return Array.isArray(result[TRASH_KEY]) ? result[TRASH_KEY] : []; }
-async function setTrash(items) { await browser.storage.local.set({ [TRASH_KEY]: items }); }
-async function purgeExpiredTrash() { const cutoff=Date.now()-30*24*60*60*1000; const items=await getTrash(); const keep=items.filter(item=>new Date(item.deletedAt||0).getTime()>cutoff); if(keep.length!==items.length) await setTrash(keep); return keep; }
-function showDeleteToast(items) { const toast=document.getElementById("delete-toast"), text=document.getElementById("delete-toast-text"); lastDeletedTrash=items; text.textContent=`已刪除 ${items.length} 筆標記`; toast.hidden=false; clearTimeout(deleteToastTimer); deleteToastTimer=setTimeout(()=>{toast.hidden=true;lastDeletedTrash=null;},3000); }
-async function moveToTrash(markers) { if(!markers.length)return; const trash=await purgeExpiredTrash(); const now=new Date().toISOString(); await setTrash([...trash,...markers.map(marker=>({ ...marker, deletedAt:now }))]); }
-async function restoreTrashItems(items) { if(!items?.length)return; const all=await getAll(); const ids=new Set(all.map(m=>m.id)); await setAll([...all,...items.filter(m=>!ids.has(m.id)).map(({deletedAt,...marker})=>marker)]); const trash=await getTrash(); const removed=new Set(items.map(m=>m.id)); await setTrash(trash.filter(m=>!removed.has(m.id))); await render(); }
-async function renderTrash() { const list=document.getElementById("trash-list"); if(!list)return; const items=await purgeExpiredTrash(); list.replaceChildren(); if(!items.length){list.textContent="垃圾桶目前是空的";return;} for(const item of items){const row=document.createElement("div");row.className="trash-item";const label=document.createElement("span");label.textContent=item.title||item.note||"未命名標記";const btn=document.createElement("button");btn.textContent="永久清除";btn.addEventListener("click",()=>purgeTrashItems([item]));row.append(label,btn);list.append(row);} }
-async function purgeTrashItems(items) { const ids=items.map(m=>m.id); const trash=await getTrash(); await setTrash(trash.filter(m=>!ids.includes(m.id))); try { await browser.runtime.sendMessage({type:"VTM_SYNC_PURGE_MARKERS", markerIds:ids}); } catch {} await renderTrash(); }
+async function purgeExpiredTrash() { return mutate("pruneTrash"); }
+function showDeleteToast(items) { const toast=document.getElementById("delete-toast"), text=document.getElementById("delete-toast-text"); lastDeletedTrash=items; text.textContent=t("deletedMarkerCount",[String(items.length)]); toast.hidden=false; clearTimeout(deleteToastTimer); deleteToastTimer=setTimeout(()=>{toast.hidden=true;lastDeletedTrash=null;},3000); }
+async function restoreTrashItems(items) { if(!items?.length)return; await mutate("restore",{ids:items.map(m=>m.id)}); await render(); }
+async function renderTrash() { const list=document.getElementById("trash-list"); if(!list)return; const items=await purgeExpiredTrash(); list.replaceChildren(); if(!items.length){list.textContent=t("trashEmpty");return;} for(const item of items){const row=document.createElement("div");row.className="trash-item";const label=document.createElement("span");label.textContent=item.title||item.note||t("unnamedVideo");const btn=document.createElement("button");btn.textContent=t("purgeMarker");btn.addEventListener("click",()=>purgeTrashItems([item]));row.append(label,btn);list.append(row);} }
+async function purgeTrashItems(items) {
+  try {
+    const result = await mutate("purge", { ids: items.map(m=>m.id) });
+    await renderTrash();
+    if (result?.pending) window.alert(t("purgePending"));
+  } catch (error) { window.alert(t("operationFailed", [String(error.message || error)])); }
+}
 
 async function removeMarker(id) {
   if (!(await confirmAction({ title: t("confirmDeleteTitle"), message: t("confirmDelete"), confirmLabel: t("delete"), auto: true }))) return;
-  const all = await getAll();
-  const deleted = all.filter((m) => m.id === id);
-  await setAll(all.filter((m) => m.id !== id));
-  await moveToTrash(deleted);
+  const deleted = await mutate("delete", { id });
   showDeleteToast(deleted);
   await render();
 }
@@ -646,7 +658,7 @@ function updateBatchButtons() {
   }
 
   document.body.classList.toggle("batch-selection-mode", batchSelectionMode);
-  document.getElementById("batch-select-toggle").textContent = batchSelectionMode ? "全選影片" : "批次選取";
+  document.getElementById("batch-select-toggle").textContent = batchSelectionMode ? t("selectAllMedia") : t("batchSelect");
   document.getElementById("batch-select-cancel").hidden = !batchSelectionMode;
   document.getElementById("batch-actions").hidden = !batchSelectionMode;
 }
@@ -668,10 +680,7 @@ async function deleteGroup(group) {
   const confirmed = await confirmAction({ title: t("confirmDeleteBatchTitle"), message: t("confirmDeleteMedia", [title, String(group.markers.length)]), confirmLabel: t("delete") });
   if (!confirmed) return;
   const ids = new Set(group.markers.map((marker) => marker.id));
-  const all = await getAll();
-  const deleted = all.filter((marker) => ids.has(marker.id));
-  await setAll(all.filter((marker) => !ids.has(marker.id)));
-  await moveToTrash(deleted);
+  const deleted = await mutate("delete", { ids: [...ids] });
   showDeleteToast(deleted);
   await render();
 }
@@ -683,10 +692,7 @@ async function deleteSelectedGroups() {
   const confirmed = await confirmAction({ title: t("confirmDeleteBatchTitle"), message: t("confirmDeleteSelected", [String(groups.length), String(markerCount)]), confirmLabel: t("delete") });
   if (!confirmed) return;
   const ids = new Set(groups.flatMap((group) => group.markers.map((marker) => marker.id)));
-  const all = await getAll();
-  const deleted = all.filter((marker) => ids.has(marker.id));
-  await setAll(all.filter((marker) => !ids.has(marker.id)));
-  await moveToTrash(deleted);
+  const deleted = await mutate("delete", { ids: [...ids] });
   showDeleteToast(deleted);
   await render();
 }
@@ -894,14 +900,14 @@ async function loadThumbnailSettings() {
 async function saveThumbnailSettings() { await browser.storage.local.set({ [THUMB_SETTINGS_KEY]: thumbnailSettings }); }
 function setupThumbnailSettings() {
   const panel=document.getElementById("popup-settings"), toggle=document.getElementById("popup-settings-toggle");
-  const labels={"popup-settings-heading":"設定","thumbnail-save-label":"儲存中等畫質縮圖","thumbnail-show-label":"在 Popup 顯示縮圖","thumbnail-clear-label":"清除已儲存的縮圖資料"};
+  const labels={"popup-settings-heading":t("popupSettings"),"thumbnail-save-label":t("thumbnailSave"),"thumbnail-show-label":t("thumbnailShow"),"thumbnail-clear-label":t("thumbnailClear")};
   for(const [id,text] of Object.entries(labels)){const e=document.getElementById(id);if(e)e.textContent=text;}
   toggle?.addEventListener("click",()=>{panel.hidden=!panel.hidden;toggle.setAttribute("aria-expanded",String(!panel.hidden));});
   document.getElementById("thumbnail-save")?.addEventListener("change",async e=>{thumbnailSettings.save=e.target.checked;await saveThumbnailSettings();});
   document.getElementById("thumbnail-show")?.addEventListener("change",async e=>{thumbnailSettings.show=e.target.checked;await saveThumbnailSettings();await render();});
-  document.getElementById("thumbnail-clear")?.addEventListener("click",async()=>{await browser.storage.local.remove("vtm_thumbnail_cache_v1");document.getElementById("thumbnail-status").textContent="已清除";});
+  document.getElementById("thumbnail-clear")?.addEventListener("click",async()=>{await browser.storage.local.remove("vtm_thumbnail_cache_v1");document.getElementById("thumbnail-status").textContent=t("thumbnailCleared");});
   document.getElementById("delete-undo")?.addEventListener("click",async()=>{if(lastDeletedTrash){await restoreTrashItems(lastDeletedTrash);document.getElementById("delete-toast").hidden=true;lastDeletedTrash=null;}});
-  document.getElementById("trash-empty")?.addEventListener("click",async()=>{const items=await getTrash();if(items.length&&await confirmAction({title:"永久清除垃圾桶",message:"永久清除後將無法復原，並同步移除雲端資料。",confirmLabel:"永久清除"})) await purgeTrashItems(items);});
+  document.getElementById("trash-empty")?.addEventListener("click",async()=>{const items=await getTrash();if(items.length&&await confirmAction({title:t("purgeTrashTitle"),message:t("purgeTrashConfirm"),confirmLabel:t("purgeMarker")})) await purgeTrashItems(items);});
   document.getElementById("trash-toggle")?.addEventListener("click", async () => {
     const section = document.getElementById("trash-section");
     section.hidden = !section.hidden;
@@ -910,13 +916,25 @@ function setupThumbnailSettings() {
   });
 }
 
-async function loadListFilter() { const result=await browser.storage.local.get(LIST_FILTER_KEY); if(result?.[LIST_FILTER_KEY]) listFilter={...listFilter,...result[LIST_FILTER_KEY]}; }
+async function loadListFilter() {
+  const result=await browser.storage.local.get(LIST_FILTER_KEY);
+  if(result?.[LIST_FILTER_KEY]) listFilter={...listFilter,...result[LIST_FILTER_KEY]};
+  if (!["all","youtube","twitch"].includes(listFilter.platform)) listFilter.platform = "all";
+  syncFilterControls();
+}
+function syncFilterControls() {
+  document.querySelectorAll(".filter-chip").forEach(item => {
+    const active = item.dataset.filter === listFilter.platform;
+    item.classList.toggle("is-active", active);
+    item.setAttribute("aria-pressed", String(active));
+  });
+}
 async function persistListFilter() { await browser.storage.local.set({ [LIST_FILTER_KEY]: listFilter }); }
 function setupListFilters() {
   document.querySelectorAll(".filter-chip").forEach(button => button.addEventListener("click", async () => {
     listFilter.platform = button.dataset.filter || "all";
     await persistListFilter();
-    document.querySelectorAll(".filter-chip").forEach(item => item.classList.toggle("is-active", item === button));
+    syncFilterControls();
     await render();
   }));
   document.getElementById("channel-filter")?.addEventListener("change", async event => { listFilter.channel = event.target.value; await persistListFilter(); await render(); });
@@ -933,8 +951,8 @@ function setupFilterToggle() {
 }
 function refreshChannelFilter(groups) {
   const select=document.getElementById("channel-filter"); if(!select) return;
-  const channels=[...new Map(groups.map(g=>[g.first.creatorName||"",g.first.creatorName||"未命名頻道"]).filter(x=>x[0])).entries()];
-  const current=listFilter.channel; select.replaceChildren(new Option("全部頻道","all"), ...channels.map(([value,label])=>new Option(label,value)));
+  const channels=[...new Map(groups.map(g=>[g.first.creatorName||"",g.first.creatorName||t("unknownChannel")]).filter(x=>x[0])).entries()];
+  const current=listFilter.channel; select.replaceChildren(new Option(t("filterAllChannels"),"all"), ...channels.map(([value,label])=>new Option(label,value)));
   select.value=channels.some(([value])=>value===current)?current:"all"; listFilter.channel=select.value;
 }
 function applyListFilter(groups) {
@@ -946,49 +964,47 @@ function applyListFilter(groups) {
   });
 }
 async function adjustMarkerTime(id, delta) {
-  const markers = await getAll();
-  const marker = markers.find(item => item.id === id);
-  if (!marker) return;
-  const current = Number(marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime ?? 0);
-  const duration = Number(marker.timeline?.duration);
-  const next = Math.max(0, Number.isFinite(duration) && duration > 0 ? Math.min(duration, current + delta) : current + delta);
-  if (marker.vodResolution?.resolvedPositionSeconds != null) {
-    marker.vodResolution = { ...marker.vodResolution, resolvedPositionSeconds: next };
-  } else if (Object.prototype.hasOwnProperty.call(marker, "positionSeconds")) {
-    marker.positionSeconds = next;
-  } else {
-    marker.timeline = { ...(marker.timeline || {}), playerCurrentTime: next };
-  }
-  await setAll(markers);
+  await mutate("adjust", { id, delta });
   await render();
 }
 
 async function render() {
+  const generation = ++renderGeneration;
   await loadGroupCollapseState();
   const previouslySelected = new Set(selectedGroupKeys());
   const list = document.getElementById("list");
   const itemTemplate = document.getElementById("item-template");
   const groupTemplate = document.getElementById("group-template");
   const all = await getAll();
+  if (generation !== renderGeneration) return;
   const allGroups = groupMarkers(all);
+  await pruneGroupCollapseState(allGroups);
+  if (generation !== renderGeneration) return;
+  const cacheKey = "vtm_thumbnail_cache_v1";
+  const cache = thumbnailSettings.save && thumbnailSettings.show
+    ? { ...((await browser.storage.local.get(cacheKey))[cacheKey] || {}) } : {};
+  if (generation !== renderGeneration) return;
+  let cacheChanged = false;
   refreshChannelFilter(allGroups);
-  renderedGroups = applyListFilter(allGroups);
-  await pruneGroupCollapseState(renderedGroups);
-  list.replaceChildren();
-
+  syncFilterControls();
+  const groups = applyListFilter(allGroups);
+  const fragment = document.createDocumentFragment();
   const batchToolbar = document.getElementById("batch-toolbar");
-  batchToolbar.hidden = renderedGroups.length === 0;
 
   if (!all.length) {
     const empty = document.createElement("div");
     empty.className = "empty";
     empty.textContent = t("popupEmpty");
-    list.appendChild(empty);
+    fragment.appendChild(empty);
+    if (generation !== renderGeneration) return;
+    renderedGroups = groups;
+    batchToolbar.hidden = true;
+    list.replaceChildren(fragment);
     updateBatchButtons();
     return;
   }
 
-  for (const [groupIndex, group] of renderedGroups.entries()) {
+  for (const [groupIndex, group] of groups.entries()) {
     const first = group.first;
     const platform = first.platform === "twitch" ? "twitch" : first.platform === "youtube" ? "youtube" : "other";
     const groupNode = groupTemplate.content.firstElementChild.cloneNode(true);
@@ -1004,19 +1020,37 @@ async function render() {
     groupNode.querySelector(".group-title").textContent = first.title || t("unnamedVideo");
     groupNode.querySelector(".group-badge").textContent = `${first.platform || ""} · ${mediaTypeLabel(first.mediaType)} · ${t("markerCount", [String(group.markers.length)])}`;
     groupNode.querySelector(".group-meta").textContent = first.creatorName || t("creatorFallback");
-    if (thumbnailSettings.show) { const url=thumbnailUrl(first); if(url) { const image=document.createElement("img"); image.className="group-thumbnail"; image.src=url; image.alt=first.title||""; image.loading="lazy"; image.referrerPolicy="no-referrer"; groupNode.querySelector(".group-thumb-column").appendChild(image); if(thumbnailSettings.save) { const cache=(await browser.storage.local.get("vtm_thumbnail_cache_v1"))["vtm_thumbnail_cache_v1"]||{}; cache[group.key]=url; await browser.storage.local.set({"vtm_thumbnail_cache_v1":cache}); } } }
+    if (thumbnailSettings.show) {
+      const url = thumbnailUrl(first);
+      if (url) {
+        const image = document.createElement("img");
+        image.className = "group-thumbnail";
+        image.src = url;
+        image.alt = first.title || "";
+        image.loading = "lazy";
+        image.referrerPolicy = "no-referrer";
+        groupNode.querySelector(".group-thumb-column").appendChild(image);
+        if (thumbnailSettings.save && cache[group.key] !== url) { cache[group.key] = url; cacheChanged = true; }
+      }
+    }
 
     const groupExport = groupNode.querySelector(".group-export");
     groupExport.textContent = t("exportThisMedia");
-    groupExport.addEventListener("click", () => { menu?.setAttribute("hidden", ""); exportGroup(group); });
+    groupExport.addEventListener("click", () => { closeGroupMenus(); void handleOperation(() => exportGroup(group)); });
 
     const groupDelete = groupNode.querySelector(".group-delete");
     groupDelete.textContent = t("deleteThisMedia");
-    groupDelete.addEventListener("click", () => { menu?.setAttribute("hidden", ""); deleteGroup(group); });
+    groupDelete.addEventListener("click", () => { closeGroupMenus(); void handleOperation(() => deleteGroup(group)); });
     const menuToggle = groupNode.querySelector(".group-menu-toggle");
     const menu = groupNode.querySelector(".group-menu");
-    menuToggle.addEventListener("click", (event) => { event.stopPropagation(); const open = menu.hidden; menu.hidden = !open; menuToggle.setAttribute("aria-expanded", String(open)); });
-    document.addEventListener("click", () => { menu.hidden = true; menuToggle.setAttribute("aria-expanded", "false"); }, { once: true });
+    menuToggle.setAttribute("aria-label", t("mediaMenu"));
+    menuToggle.addEventListener("click", event => {
+      event.stopPropagation();
+      const open = menu.hidden;
+      closeGroupMenus();
+      menu.hidden = !open;
+      menuToggle.setAttribute("aria-expanded", String(open));
+    });
 
     const markerList = groupNode.querySelector(".group-markers");
     const groupToggle = groupNode.querySelector(".group-toggle");
@@ -1053,23 +1087,51 @@ async function render() {
       openButton.textContent = t("open");
       openButton.title = t("openReuseHint");
       editButton.textContent = t("editNote");
-      minusButton.textContent = "−5 秒";
-      plusButton.textContent = "+5 秒";
+      minusButton.textContent = t("minusFiveSeconds");
+      plusButton.textContent = t("plusFiveSeconds");
       deleteButton.textContent = t("delete");
 
       openButton.addEventListener("click", () => openMarkerSmart(marker));
-      editButton.addEventListener("click", () => editNote(marker.id));
-      minusButton.addEventListener("click", () => adjustMarkerTime(marker.id, -5));
-      plusButton.addEventListener("click", () => adjustMarkerTime(marker.id, 5));
-      deleteButton.addEventListener("click", () => removeMarker(marker.id));
+      editButton.addEventListener("click", () => handleOperation(() => editNote(marker.id)));
+      minusButton.addEventListener("click", () => handleOperation(() => adjustMarkerTime(marker.id, -5)));
+      plusButton.addEventListener("click", () => handleOperation(() => adjustMarkerTime(marker.id, 5)));
+      deleteButton.addEventListener("click", () => handleOperation(() => removeMarker(marker.id)));
       markerList.appendChild(node);
     }
 
-    list.appendChild(groupNode);
+    fragment.appendChild(groupNode);
   }
 
+  if (generation !== renderGeneration) return;
+  renderedGroups = groups;
+  batchToolbar.hidden = groups.length === 0;
+  list.replaceChildren(fragment);
   updateBatchButtons();
+  if (cacheChanged) {
+    try { await browser.storage.local.set({ [cacheKey]: cache }); }
+    catch (error) { console.warn("[VTM] thumbnail references could not be saved", error); }
+  }
 }
+
+function closeGroupMenus() {
+  for (const menu of document.querySelectorAll(".group-menu:not([hidden])")) {
+    menu.hidden = true;
+    menu.parentElement.querySelector(".group-menu-toggle")?.setAttribute("aria-expanded", "false");
+  }
+}
+document.addEventListener("click", event => {
+  if (!event.target.closest?.(".group-actions")) closeGroupMenus();
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape") return;
+  const menu = document.querySelector(".group-menu:not([hidden])");
+  if (menu) {
+    const toggle = menu.parentElement.querySelector(".group-menu-toggle");
+    closeGroupMenus();
+    toggle?.focus();
+    event.preventDefault();
+  }
+});
 
 document.getElementById("add-marker-current").addEventListener("click", async () => {
   const button = document.getElementById("add-marker-current");
@@ -1100,9 +1162,9 @@ document.getElementById("add-marker-current").addEventListener("click", async ()
   }
 });
 
-document.getElementById("export-all").addEventListener("click", () => browser.runtime.sendMessage({ type: "VTM_EXPORT" }));
-document.getElementById("export-selected").addEventListener("click", exportSelectedGroups);
-document.getElementById("delete-selected").addEventListener("click", deleteSelectedGroups);
+document.getElementById("export-all").addEventListener("click", () => handleOperation(() => browser.runtime.sendMessage({ type: "VTM_EXPORT" })));
+document.getElementById("export-selected").addEventListener("click", () => handleOperation(exportSelectedGroups));
+document.getElementById("delete-selected").addEventListener("click", () => handleOperation(deleteSelectedGroups));
 document.getElementById("batch-select-toggle").addEventListener("click", () => {
   if (!batchSelectionMode) batchSelectionMode = true;
   else for (const input of document.querySelectorAll(".group-select")) input.checked = true;
@@ -1178,5 +1240,5 @@ async function ensureHostAccessBanner() {
   document.getElementById("list")?.before(banner);
 }
 void ensureHostAccessBanner();
-(async()=>{ await loadThumbnailSettings(); await loadListFilter(); setupThumbnailSettings(); setupListFilters(); setupFilterToggle(); await Promise.all([render(), loadImportReport(), updateAddMarkerAvailability(), loadSyncStatus({ refreshIfStale: true })]); })()
+(async()=>{ await dataConsentReady; await loadThumbnailSettings(); await loadListFilter(); setupThumbnailSettings(); setupListFilters(); setupFilterToggle(); await Promise.all([render(), loadImportReport(), updateAddMarkerAvailability(), loadSyncStatus({ refreshIfStale: true })]); })()
   .catch((error) => console.error("[VTM] popup init failed", error));

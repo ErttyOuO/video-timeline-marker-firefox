@@ -128,6 +128,7 @@
         settled = true;
         if (autoTimer !== null) window.clearTimeout(autoTimer);
         autoTimer = null;
+        document.removeEventListener("fullscreenchange", cancelOnFullscreenChange, true);
         document.removeEventListener("keydown", onKeyDown, true);
         document.removeEventListener("keyup", swallowKey, true);
         document.removeEventListener("keypress", swallowKey, true);
@@ -137,6 +138,10 @@
         resolve(Boolean(result));
       }
 
+      // Firefox may consume Escape to leave native fullscreen before the
+      // webpage receives a keydown. Treat that transition as cancellation.
+      function cancelOnFullscreenChange() { finish(false); }
+
       function swallowKey(event) {
         event.stopImmediatePropagation();
       }
@@ -144,9 +149,10 @@
       AUTO_STATE.active = { finish };
 
       // 視窗內的指標事件不可穿透（避免觸發面板的「點外面就關閉」與播放器點擊）。
-      for (const eventName of ["pointerdown", "mousedown", "click", "dblclick", "contextmenu"]) {
+      for (const eventName of ["pointerdown", "pointerup", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
         overlay.addEventListener(eventName, (event) => event.stopPropagation());
       }
+      overlay.addEventListener("pointerdown", stopAuto);
       overlay.addEventListener("click", (event) => {
         if (event.target === overlay) finish(false);
       });
@@ -155,6 +161,7 @@
       card.addEventListener("pointerdown", () => stopAuto());
       cancelButton.addEventListener("click", () => finish(false));
       confirmButton.addEventListener("click", () => finish(true));
+      document.addEventListener("fullscreenchange", cancelOnFullscreenChange, true);
       document.addEventListener("keydown", onKeyDown, true);
       document.addEventListener("keyup", swallowKey, true);
       document.addEventListener("keypress", swallowKey, true);

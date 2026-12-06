@@ -7,13 +7,15 @@
   }
 
   function getVodId() {
-    const match = location.pathname.match(/^\/videos\/(\d+)/);
+    const match = location.pathname.match(/^\/videos\/(\d+)\/?$/i);
     return match ? match[1] : null;
   }
 
   function getBroadcasterLogin() {
-    const first = location.pathname.split("/").filter(Boolean)[0] || "";
-    if (!first || ["videos", "directory", "downloads", "settings", "subscriptions"].includes(first)) return "";
+    const segments = location.pathname.split("/").filter(Boolean);
+    if (segments.length !== 1) return "";
+    const first = segments[0];
+    if (!first || ["videos", "directory", "downloads", "settings", "subscriptions", "jobs", "p", "search", "inventory", "wallet", "drops", "turbo"].includes(first.toLowerCase())) return "";
     return first;
   }
 

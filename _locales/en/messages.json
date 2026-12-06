@@ -614,5 +614,105 @@
   },
   "syncLeaveNotice": {
     "message": "The Google sign-in page has opened in your browser. Please close this screen (go back to the browser tabs) to finish signing in."
+  },
+  "popupSettings": {
+    "message": "Settings"
+  },
+  "thumbnailSave": {
+    "message": "Save thumbnail URL references"
+  },
+  "thumbnailShow": {
+    "message": "Show thumbnails in popup"
+  },
+  "thumbnailClear": {
+    "message": "Clear saved thumbnail URL references"
+  },
+  "thumbnailCleared": {
+    "message": "Saved URL references cleared"
+  },
+  "trashTitle": {
+    "message": "Trash"
+  },
+  "trashRetention": {
+    "message": "Deleted markers are kept for 30 days"
+  },
+  "trashEmpty": {
+    "message": "Trash is empty"
+  },
+  "purgeMarker": {
+    "message": "Delete permanently"
+  },
+  "purgeAll": {
+    "message": "Delete all permanently"
+  },
+  "purgeTrashTitle": {
+    "message": "Permanently delete trash"
+  },
+  "purgeTrashConfirm": {
+    "message": "Permanently deleted markers cannot be restored. Cloud removal may remain pending until the next successful sync."
+  },
+  "purgePending": {
+    "message": "Local deletion completed. Cloud removal is pending; sync again after connecting or restoring the network."
+  },
+  "deletedMarkerCount": {
+    "message": "Deleted $COUNT$ marker(s)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "undoDelete": {
+    "message": "Undo deletion"
+  },
+  "batchSelect": {
+    "message": "Batch select"
+  },
+  "batchCancel": {
+    "message": "Cancel selection"
+  },
+  "filterTitle": {
+    "message": "Filter markers"
+  },
+  "filterAll": {
+    "message": "All"
+  },
+  "filterChannel": {
+    "message": "Filter by channel"
+  },
+  "filterAllChannels": {
+    "message": "All channels"
+  },
+  "mediaMenu": {
+    "message": "Media menu"
+  },
+  "githubProject": {
+    "message": "GitHub project"
+  },
+  "thumbnailAttribution": {
+    "message": "Interface inspired by YouTube controls; thumbnails use public YouTube medium-quality URLs."
+  },
+  "operationFailed": {
+    "message": "Operation failed: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "noteSaving": {
+    "message": "Saving note…"
+  },
+  "noteSaveFailed": {
+    "message": "Note not saved. Your draft is retained. Press Enter or close to retry."
+  },
+  "importReportSaveFailed": {
+    "message": "The import report could not be saved."
+  },
+  "syncConsentUnsupported": {
+    "message": "This Firefox version does not support the required data consent API. Local markers remain available; upgrade Firefox to enable cloud sync."
+  },
+  "syncConsentNotReady": {
+    "message": "Consent support is being checked. Try connecting again."
   }
 }

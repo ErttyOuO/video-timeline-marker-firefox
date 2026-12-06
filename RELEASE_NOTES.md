@@ -1,3 +1,9 @@
+## v1.5.0 (2026-12-06)
+
+Audit-driven repair for B01–B30. Local data mutations are centralized in the background; sync no longer commits a pre-network snapshot. Permanent deletion evidence survives offline operation; unsent purges stay visible and retryable. The Drive client refuses unsafe unconditional overwrites. TXT v2 preserves multiline notes; the new importer also accepts legacy TXT. Twitch sessions, capture/save timing, fullscreen confirmation, popup filtering and keyboard/mobile layout have been corrected.
+
+Android 140/141 remain local-only for cloud consent; Google Drive requires supported explicit consent. Existing marker IDs and local storage keys are unchanged. TXT conflict policy, 30-day trash and three-second undo remain; thumbnail saving refers to URLs, not offline image bytes. Upgrade all syncing devices. See docs/AUDIT_FIX_1.5.0.md for actual tests, limitations, and unsigned package verification.
+
 ## v1.3.1
 - Android: fixed the floating marker button being hidden right after mounting (it is now exempt from the "hide unless inline-mounted" rule).
 - Popup: shows a one-tap "Allow access" banner when YouTube/Twitch host permissions are not granted (Firefox MV3 does not auto-grant them, notably on Android), since content scripts cannot run without them.

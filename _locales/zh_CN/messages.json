@@ -614,5 +614,105 @@
   },
   "syncLeaveNotice": {
     "message": "已在浏览器打开 Google 登录页面。请关闭本画面（返回浏览器标签页）完成登录。"
+  },
+  "popupSettings": {
+    "message": "设置"
+  },
+  "thumbnailSave": {
+    "message": "保存缩略图网址引用"
+  },
+  "thumbnailShow": {
+    "message": "在弹窗中显示缩略图"
+  },
+  "thumbnailClear": {
+    "message": "清除保存的缩略图网址引用"
+  },
+  "thumbnailCleared": {
+    "message": "已清除保存的网址引用"
+  },
+  "trashTitle": {
+    "message": "回收站"
+  },
+  "trashRetention": {
+    "message": "删除的标记保留 30 天"
+  },
+  "trashEmpty": {
+    "message": "回收站为空"
+  },
+  "purgeMarker": {
+    "message": "永久删除"
+  },
+  "purgeAll": {
+    "message": "永久删除全部"
+  },
+  "purgeTrashTitle": {
+    "message": "永久删除回收站"
+  },
+  "purgeTrashConfirm": {
+    "message": "永久删除后无法恢复。云端删除可能需要等到下次同步成功。"
+  },
+  "purgePending": {
+    "message": "本地删除已完成。云端删除尚待完成，请在连接或网络恢复后重新同步。"
+  },
+  "deletedMarkerCount": {
+    "message": "已删除 $COUNT$ 条标记",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "undoDelete": {
+    "message": "撤销删除"
+  },
+  "batchSelect": {
+    "message": "批量选择"
+  },
+  "batchCancel": {
+    "message": "取消选择"
+  },
+  "filterTitle": {
+    "message": "筛选标记"
+  },
+  "filterAll": {
+    "message": "全部"
+  },
+  "filterChannel": {
+    "message": "按频道筛选"
+  },
+  "filterAllChannels": {
+    "message": "全部频道"
+  },
+  "mediaMenu": {
+    "message": "视频菜单"
+  },
+  "githubProject": {
+    "message": "GitHub 项目"
+  },
+  "thumbnailAttribution": {
+    "message": "界面参考 YouTube 原生按钮；缩略图使用 YouTube 公开中等画质网址。"
+  },
+  "operationFailed": {
+    "message": "操作失败：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "noteSaving": {
+    "message": "正在保存备注…"
+  },
+  "noteSaveFailed": {
+    "message": "备注保存失败，草稿已保留。按 Enter 或关闭可重试。"
+  },
+  "importReportSaveFailed": {
+    "message": "导入结果报告未能保存。"
+  },
+  "syncConsentUnsupported": {
+    "message": "当前 Firefox 版本不支持所需的数据同意 API。本地标记仍可使用；请升级 Firefox 后启用云同步。"
+  },
+  "syncConsentNotReady": {
+    "message": "正在检查数据同意支持情况，请再试一次。"
   }
 }

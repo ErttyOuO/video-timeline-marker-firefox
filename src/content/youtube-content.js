@@ -6,7 +6,9 @@
   let lastSupported = null;
 
   function capture() {
+    if (!yt.detector.isSupportedPage() || !document.querySelector("video")) return null;
     const metadata = yt.metadata.read();
+    if (!metadata?.mediaId) return null;
     const timeline = yt.timeline.capture();
     return {
       platform: "youtube",
@@ -47,7 +49,7 @@
   // 這兩個頁面事件用來在 action bar 真正重繪後立即再掛一次，不必等 2 秒 fallback timer。
   window.addEventListener("yt-page-data-updated", () => refresh({ force: true }), true);
   window.addEventListener("yt-player-updated", () => refresh({ force: true }), true);
-  window.addEventListener("pageshow", () => refresh({ force: true }), { passive: true });
+  window.addEventListener("pageshow", () => { startRefresh(); refresh({ force: true }); }, { passive: true });
   // Fullscreen 進出時立即把同一顆標記按鈕在頁面操作列與播放器上方標題列右側之間搬移。
   document.addEventListener("fullscreenchange", () => refresh({ force: true }), { passive: true });
   document.addEventListener("visibilitychange", () => {
@@ -81,9 +83,12 @@
     return undefined;
   });
 
-  const refreshTimer = window.setInterval(() => refresh(), 2000);
+  let refreshTimer = null;
+  function startRefresh() { if (refreshTimer === null) refreshTimer = window.setInterval(() => refresh(), 2000); }
+  function stopRefresh() { if (refreshTimer !== null) window.clearInterval(refreshTimer); refreshTimer = null; }
+  startRefresh();
   window.addEventListener("pagehide", () => {
-    window.clearInterval(refreshTimer);
+    stopRefresh();
     if (resizeRefreshTimer !== null) window.clearTimeout(resizeRefreshTimer);
-  }, { once: true });
+  });
 })();

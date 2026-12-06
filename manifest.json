@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extensionName__",
-  "version": "1.4.3",
+  "version": "1.5.0",
   "description": "__MSG_extensionDescription__",
   "permissions": [
     "storage",
@@ -31,6 +31,8 @@
   },
   "background": {
     "scripts": [
+      "src/core/media-identity.js",
+      "src/import/import-utils.js",
       "src/sync/google-auth.js",
       "src/sync/google-drive.js",
       "src/sync/sync-engine.js",
@@ -47,6 +49,7 @@
       "js": [
         "src/core/namespace.js",
         "src/core/time-format.js",
+        "src/core/media-identity.js",
         "src/core/i18n.js",
         "src/core/marker-store.js",
         "src/core/confirm-dialog.js",
@@ -72,6 +75,7 @@
       "js": [
         "src/core/namespace.js",
         "src/core/time-format.js",
+        "src/core/media-identity.js",
         "src/core/i18n.js",
         "src/core/marker-store.js",
         "src/core/confirm-dialog.js",

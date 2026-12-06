@@ -11,7 +11,7 @@ function sanitizeFilename(value) {
 }
 
 function formatClock(value) {
-  const total = Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
+  const total = value != null && Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
   if (total === null) return "--:--";
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -22,13 +22,14 @@ function formatClock(value) {
 }
 
 function toDate(iso) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(iso || ""))) return iso;
   const date = iso ? new Date(iso) : new Date();
   if (Number.isNaN(date.getTime())) return t("unknownDate");
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
 function formatTxtClock(value) {
-  const total = Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
+  const total = value != null && Number.isFinite(Number(value)) ? Math.max(0, Math.floor(Number(value))) : null;
   if (total === null) return "--:--";
   const h = Math.floor(total / 3600);
   const m = Math.floor((total % 3600) / 60);
@@ -48,7 +49,7 @@ function twitchTime(seconds) {
 
 function timeUrl(marker) {
   const seconds = marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime;
-  if (!Number.isFinite(Number(seconds))) return marker.canonicalUrl || marker.originalUrl || "";
+  if (seconds == null || !Number.isFinite(Number(seconds))) return marker.canonicalUrl || marker.originalUrl || "";
   if (marker.platform === "youtube" && marker.mediaId) {
     return `https://www.youtube.com/watch?v=${encodeURIComponent(marker.mediaId)}&t=${Math.floor(seconds)}s`;
   }
@@ -62,14 +63,15 @@ function timeUrl(marker) {
 function markerText(marker) {
   const seconds = marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime;
   const lines = [`[${formatTxtClock(seconds)}]`];
-  const note = String(marker.note || "").trim();
-  if (note) lines.push(`${t("txtNote")}: ${note}`);
+  const note = String(marker.note ?? "");
+  // JSON encodes newlines and reserved tokens reversibly on one line.
+  lines.push("VTM-Note-JSON: " + JSON.stringify(note));
   return lines.join("\r\n");
 }
 
 function markerTimelineSeconds(marker) {
   const value = marker?.vodResolution?.resolvedPositionSeconds ?? marker?.positionSeconds ?? marker?.timeline?.playerCurrentTime;
-  const seconds = Number(value);
+  const seconds = value == null ? NaN : Number(value);
   return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
 }
 
@@ -90,7 +92,7 @@ async function exportMarkers(markerIds) {
 
   const groups = new Map();
   for (const marker of selected) {
-    const key = `${marker.platform}:${marker.mediaId || marker.canonicalUrl}`;
+    const key = globalThis.__VTM_MEDIA__.key(marker, all);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(marker);
   }
@@ -103,12 +105,17 @@ async function exportMarkers(markerIds) {
     }, null) || group[0];
     const date = toDate(first.publishedAt || first.liveStartedAt || first.capturedAt);
     const header = [
+      "VTM-TXT: 2",
       `${t("txtTitle")}: ${first.title || t("unnamedVideo")}`,
       `${t("txtPlatform")}: ${first.platform}`,
       `${t("txtCreator")}: ${first.creatorName || ""}`,
       `${t("txtMediaType")}: ${first.mediaType || ""}`,
       `${t("txtDate")}: ${date}`,
       `${t("txtOriginalUrl")}: ${first.canonicalUrl || first.originalUrl || ""}`,
+      ...(first.platform === "twitch" && first.mediaType === "live" ? [
+        "VTM-Live-Session: " + JSON.stringify(globalThis.__VTM_MEDIA__.sessionId(first, all)),
+        "VTM-Live-Started-At: " + JSON.stringify(first.liveStartedAt || "")
+      ] : []),
       "",
       "────────────────────────",
       t("txtMarkerTimeHeading")
@@ -119,12 +126,11 @@ async function exportMarkers(markerIds) {
     const url = URL.createObjectURL(blob);
     const filename = `${sanitizeFilename(first.title)} ${date}.txt`;
     try {
-      try {
-        await browser.downloads.download({ url, filename, saveAs: true, conflictAction: "uniquify" });
-      } catch (error) {
-        // Firefox for Android 不支援 saveAs / conflictAction 等選項：改用最精簡的參數重試。
-        await browser.downloads.download({ url, filename });
-      }
+      let android = false;
+      try { android = (await browser.runtime.getPlatformInfo()).os === "android"; } catch {}
+      // Select supported options before requesting a download. Never retry a
+      // canceled native save dialog as a new, unprompted download.
+      await browser.downloads.download(android ? { url, filename } : { url, filename, saveAs: true, conflictAction: "uniquify" });
     } finally {
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     }

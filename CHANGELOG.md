@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.0 - 2026-12-06
+
+- Centralized marker mutations and atomic marker/version/trash writes; preserved edits made while cloud sync waits.
+- Kept permanent-deletion evidence, pending cloud purges, multi-source cleanup, consent and connection-generation checks, conditional Drive updates, pagination, and multipart creation.
+- Added reversible TXT v2 notes, legacy TXT import, case-sensitive YouTube identity, Twitch live-session grouping, and date-only preservation.
+- Fixed capture/save races, unknown duration handling, fullscreen cancel/Escape, in-player undo, unsupported-page controls and BFCache lifecycle.
+- Fixed concurrent popup rendering, import report failures, canceled downloads/logins, keyboard access, narrow-screen layout, filters/menu state, and three-locale labels.
+- Rebuilt the unsigned XPI from canonical source with byte-parity checks. See docs/AUDIT_FIX_1.5.0.md for the 30-item audit and remaining integration verification.
+- Existing local marker IDs/storage keys remain compatible. Update all clients before relying on permanent cloud deletions; TXT is not a full backup.
+
 ## 1.3.9 - 2026-10-02
 
 - Updated the YouTube inline marker button to match the measured YouTube button base style.

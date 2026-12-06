@@ -34,14 +34,10 @@
     }
 
     try {
-      return {
-        ok: true,
-        capture: {
-          platform: current.platform,
-          ...current.adapter.metadata.read(),
-          ...current.adapter.timeline.capture()
-        }
-      };
+      const metadata = current.adapter.metadata.read();
+      if (!metadata?.mediaId || !current.adapter.detector.getVideoElement()) return { ok: false, reason: "unsupported" };
+      const capture = { platform: current.platform, ...metadata, ...current.adapter.timeline.capture() };
+      return { ok: true, capture };
     } catch (error) {
       return {
         ok: false,

@@ -1,6 +1,9 @@
 :root { color-scheme: light dark; }
 * { box-sizing: border-box; }
-html, body { margin: 0; min-width: 520px; min-height: 520px; }
+html, body { margin: 0; width: 100%; min-width: 0; min-height: 100%; }
+header, main { max-width: 720px; margin-inline: auto; overflow-wrap: anywhere; }
+header > div, .import-file-result { min-width: 0; }
+header img { flex: 0 0 40px; }
 body { font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: Canvas; color: CanvasText; }
 header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid color-mix(in srgb, CanvasText 14%, transparent); }
 header img { width: 40px; height: 40px; border-radius: 10px; }
@@ -10,7 +13,8 @@ main { padding: 14px; }
 .intro-card, .import-report { border: 1px solid color-mix(in srgb, CanvasText 15%, transparent); border-radius: 12px; padding: 13px; background: color-mix(in srgb, Canvas 96%, CanvasText 4%); }
 .intro-card p { margin: 0 0 8px; }
 .supported { font-size: 12px; opacity: .72; }
-.actions { display: flex; gap: 8px; margin-top: 12px; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.actions button { max-width: 100%; overflow-wrap: anywhere; }
 button { border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 8px; padding: 8px 12px; background: ButtonFace; color: ButtonText; cursor: pointer; }
 button.primary { font-weight: 700; border-color: color-mix(in srgb, #7c5cff 65%, transparent); background: color-mix(in srgb, #7c5cff 15%, ButtonFace); }
 .progress { margin-top: 10px; padding: 9px 11px; border-radius: 9px; background: color-mix(in srgb, #7c5cff 10%, Canvas); border: 1px solid color-mix(in srgb, #7c5cff 35%, transparent); }

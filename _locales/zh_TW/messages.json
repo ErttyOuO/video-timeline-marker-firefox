@@ -614,5 +614,105 @@
   },
   "syncLeaveNotice": {
     "message": "已在瀏覽器開啟 Google 登入頁面。請關閉本畫面（返回瀏覽器分頁）完成登入。"
+  },
+  "popupSettings": {
+    "message": "設定"
+  },
+  "thumbnailSave": {
+    "message": "儲存縮圖網址參照"
+  },
+  "thumbnailShow": {
+    "message": "在 Popup 顯示縮圖"
+  },
+  "thumbnailClear": {
+    "message": "清除已儲存的縮圖網址參照"
+  },
+  "thumbnailCleared": {
+    "message": "已清除儲存的網址參照"
+  },
+  "trashTitle": {
+    "message": "垃圾桶"
+  },
+  "trashRetention": {
+    "message": "刪除的標記保留 30 天"
+  },
+  "trashEmpty": {
+    "message": "垃圾桶目前是空的"
+  },
+  "purgeMarker": {
+    "message": "永久清除"
+  },
+  "purgeAll": {
+    "message": "永久清除全部"
+  },
+  "purgeTrashTitle": {
+    "message": "永久清除垃圾桶"
+  },
+  "purgeTrashConfirm": {
+    "message": "永久清除後無法復原。雲端清除可能需等到下次同步成功。"
+  },
+  "purgePending": {
+    "message": "本機清除已完成，雲端清除尚待完成；請在連線或網路恢復後重新同步。"
+  },
+  "deletedMarkerCount": {
+    "message": "已刪除 $COUNT$ 筆標記",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "undoDelete": {
+    "message": "復原刪除"
+  },
+  "batchSelect": {
+    "message": "批次選取"
+  },
+  "batchCancel": {
+    "message": "取消選取"
+  },
+  "filterTitle": {
+    "message": "篩選標記"
+  },
+  "filterAll": {
+    "message": "全部"
+  },
+  "filterChannel": {
+    "message": "頻道篩選"
+  },
+  "filterAllChannels": {
+    "message": "全部頻道"
+  },
+  "mediaMenu": {
+    "message": "影片選單"
+  },
+  "githubProject": {
+    "message": "GitHub 專案"
+  },
+  "thumbnailAttribution": {
+    "message": "介面樣式參考 YouTube 原生按鈕；縮圖使用 YouTube 公開中等畫質縮圖網址。"
+  },
+  "operationFailed": {
+    "message": "操作失敗：$ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "noteSaving": {
+    "message": "正在儲存備註…"
+  },
+  "noteSaveFailed": {
+    "message": "備註儲存失敗，草稿已保留。按 Enter 或關閉可重試。"
+  },
+  "importReportSaveFailed": {
+    "message": "匯入結果報告無法儲存。"
+  },
+  "syncConsentUnsupported": {
+    "message": "目前 Firefox 版本不支援所需的資料同意 API。本機標記仍可使用；請升級 Firefox 後啟用雲端同步。"
+  },
+  "syncConsentNotReady": {
+    "message": "正在檢查資料同意支援情況，請再試一次。"
   }
 }

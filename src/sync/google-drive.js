@@ -5,19 +5,21 @@
   const UPLOAD_ROOT = "https://www.googleapis.com/upload/drive/v3";
   const FILE_NAME = "video-timeline-marker-sync.json";
 
-  async function authorizedFetch(url, options = {}, retryAuth = true) {
-    const token = await ns.auth.getAccessToken();
-    const headers = new Headers(options.headers || {});
-    headers.set("Authorization", `Bearer ${token}`);
-    const response = await fetch(url, { ...options, headers });
-
-    if (response.status === 401 && retryAuth) {
-      ns.auth.invalidateAccessToken();
-      const refreshed = await ns.auth.getAccessToken({ forceRefresh: true });
-      const retryHeaders = new Headers(options.headers || {});
-      retryHeaders.set("Authorization", `Bearer ${refreshed}`);
-      return fetch(url, { ...options, headers: retryHeaders });
-    }
+  async function authorizedFetch(url, options = {}, expected = ns.auth.getGeneration()) {
+    const signal = ns.auth.signalFor(expected);
+    const request = async (forceRefresh = false) => {
+      await ns.auth.requireConsent(expected);
+      const token = await ns.auth.getAccessToken({ generation: expected, forceRefresh });
+      await ns.auth.requireConsent(expected);
+      ns.auth.assertGeneration(expected);
+      const headers = new Headers(options.headers || {});
+      headers.set("Authorization", `Bearer ${token}`);
+      const response = await fetch(url, { cache: "no-store", ...options, headers, signal });
+      ns.auth.assertGeneration(expected);
+      return response;
+    };
+    let response = await request();
+    if (response.status === 401) response = await request(true);
     return response;
   }
 
@@ -38,46 +40,58 @@
     return error;
   }
 
-  async function listSyncFiles() {
+  async function listSyncFiles(expected = ns.auth.getGeneration()) {
     const params = new URLSearchParams({
-      spaces: "appDataFolder",
-      q: `name='${FILE_NAME}' and trashed=false`,
-      fields: "files(id,name,modifiedTime,size,version,md5Checksum)",
-      pageSize: "20"
+      spaces: "appDataFolder", q: `name='${FILE_NAME}' and trashed=false`,
+      fields: "nextPageToken,files(id,name,modifiedTime,size,version,md5Checksum,appProperties)",
+      pageSize: "100"
     });
-    const response = await authorizedFetch(`${API_ROOT}/files?${params}`);
-    if (!response.ok) throw await parseError(response, "drive_list_failed");
-    const payload = await response.json();
-    return Array.isArray(payload.files) ? payload.files : [];
+    const files = [];
+    const seen = new Set();
+    do {
+      const response = await authorizedFetch(`${API_ROOT}/files?${params}`, {}, expected);
+      if (!response.ok) throw await parseError(response, "drive_list_failed");
+      const payload = await response.json();
+      ns.auth.assertGeneration(expected);
+      files.push(...(Array.isArray(payload.files) ? payload.files : []));
+      if (!payload.nextPageToken) break;
+      if (seen.has(payload.nextPageToken)) throw new Error("drive_page_token_loop");
+      seen.add(payload.nextPageToken);
+      params.set("pageToken", payload.nextPageToken);
+    } while (true);
+    return files;
   }
 
-  async function getMetadata(fileId) {
-    const params = new URLSearchParams({ fields: "id,name,modifiedTime,size,version,md5Checksum" });
-    const response = await authorizedFetch(`${API_ROOT}/files/${encodeURIComponent(fileId)}?${params}`);
+  async function getMetadata(fileId, expected) {
+    const params = new URLSearchParams({ fields: "id,name,modifiedTime,size,version,md5Checksum,appProperties" });
+    const response = await authorizedFetch(`${API_ROOT}/files/${encodeURIComponent(fileId)}?${params}`, {}, expected);
     if (!response.ok) throw await parseError(response, "drive_metadata_failed");
     const metadata = await response.json();
     metadata.etag = response.headers.get("etag") || null;
     return metadata;
   }
 
-  async function downloadJson(fileId) {
-    const response = await authorizedFetch(`${API_ROOT}/files/${encodeURIComponent(fileId)}?alt=media`);
+  async function downloadJson(fileId, metadata, expected) {
+    const response = await authorizedFetch(`${API_ROOT}/files/${encodeURIComponent(fileId)}?alt=media`, {}, expected);
     if (!response.ok) throw await parseError(response, "drive_download_failed");
     const etag = response.headers.get("etag") || null;
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      const parseError = new Error("cloud_json_invalid");
-      parseError.code = "cloud_json_invalid";
-      parseError.cause = error;
-      throw parseError;
+    const body = await response.text();
+    ns.auth.assertGeneration(expected);
+    // Only recognize the exact zero-byte files produced by the old two-step
+    // create flow; nonempty or unrecognized corrupt JSON remains an error.
+    if (body === "" && String(metadata.size) === "0" && metadata.appProperties?.app === "video-timeline-marker" && metadata.appProperties?.schema === "1") {
+      return { payload: { schemaVersion: 1, markers: [], versions: {}, tombstones: {} }, etag, uninitialized: true };
     }
-    return { payload, etag };
+    try {
+      const payload = JSON.parse(body);
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid cloud payload");
+      return { payload, etag, uninitialized: false };
+    }
+    catch (cause) { const error = new Error("cloud_json_invalid"); error.code = "cloud_json_invalid"; error.cause = cause; throw error; }
   }
 
-  async function readSyncFile() {
-    const files = await listSyncFiles();
+  async function readSyncFile(expected = ns.auth.getGeneration()) {
+    const files = await listSyncFiles(expected);
     if (!files.length) {
       return { exists: false, duplicates: 0, file: null, payload: null, etag: null, sources: [] };
     }
@@ -85,10 +99,12 @@
     files.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
     const sources = [];
     for (const listedFile of files) {
-      const [metadata, content] = await Promise.all([getMetadata(listedFile.id), downloadJson(listedFile.id)]);
+      const metadata = await getMetadata(listedFile.id, expected);
+      const content = await downloadJson(listedFile.id, metadata, expected);
       sources.push({
         file: { ...listedFile, ...metadata },
         payload: content.payload,
+        uninitialized: content.uninitialized,
         etag: content.etag || metadata.etag || null
       });
     }
@@ -101,38 +117,42 @@
       duplicates: Math.max(0, sources.length - 1),
       file: primary.file,
       payload: primary.payload,
+      uninitialized: primary.uninitialized,
       etag: primary.etag,
       sources
     };
   }
 
-  async function createSyncFile(payload) {
-    const createResponse = await authorizedFetch(`${API_ROOT}/files?fields=id,name,modifiedTime,size,version`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json;charset=UTF-8" },
-      body: JSON.stringify({
-        name: FILE_NAME,
-        mimeType: "application/json",
-        parents: ["appDataFolder"],
-        appProperties: { app: "video-timeline-marker", schema: "1" }
-      })
-    });
-    if (!createResponse.ok) throw await parseError(createResponse, "drive_create_failed");
-    const file = await createResponse.json();
-    await updateSyncFile(file.id, payload, null);
-    return file;
+  async function createSyncFile(payload, expected = ns.auth.getGeneration()) {
+    const boundary = "vtm_" + (crypto.randomUUID?.() || Math.random().toString(36).slice(2));
+    const metadata = { name: FILE_NAME, mimeType: "application/json", parents: ["appDataFolder"],
+      appProperties: { app: "video-timeline-marker", schema: "1" } };
+    const body = [
+      "--" + boundary, "Content-Type: application/json; charset=UTF-8", "", JSON.stringify(metadata),
+      "--" + boundary, "Content-Type: application/json; charset=UTF-8", "", JSON.stringify(payload),
+      "--" + boundary + "--", ""
+    ].join("\r\n");
+    const response = await authorizedFetch(`${UPLOAD_ROOT}/files?uploadType=multipart&fields=id,name,modifiedTime,size,version`, {
+      method: "POST", headers: { "Content-Type": "multipart/related; boundary=" + boundary }, body
+    }, expected);
+    if (!response.ok) throw await parseError(response, "drive_create_failed");
+    return response.json();
   }
 
-  async function updateSyncFile(fileId, payload, etag = null) {
+  async function updateSyncFile(fileId, payload, etag = null, expected = ns.auth.getGeneration()) {
     const headers = new Headers({ "Content-Type": "application/json;charset=UTF-8" });
-    if (etag) headers.set("If-Match", etag);
+    // Never overwrite a shared file unconditionally if the server did not
+    // supply a usable strong ETag. Real Drive conditional semantics still
+    // require an end-to-end test; the local client must not bypass them.
+    if (!etag || /^W\//i.test(etag)) { const error = new Error("drive_etag_missing"); error.code = error.message; throw error; }
+    headers.set("If-Match", etag);
     const response = await authorizedFetch(
       `${UPLOAD_ROOT}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,size,version,md5Checksum`,
       {
         method: "PATCH",
         headers,
         body: JSON.stringify(payload)
-      }
+      }, expected
     );
     if (!response.ok) throw await parseError(response, "drive_update_failed");
     return response.json();

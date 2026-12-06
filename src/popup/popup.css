@@ -141,6 +141,7 @@ main { flex: 1 1 auto; min-height: 0; padding: 10px; overflow: auto; }
     transform: translateY(4px);
     transition: opacity 120ms ease, transform 120ms ease, visibility 0s linear 120ms;
   }
+  .item:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   .item:hover .actions,
   .item:focus-within .actions {
     opacity: 1;

@@ -1,37 +1,15 @@
 (() => {
   const ns = window.__VTM__;
   const KEY = "vtm_markers_v1";
-
   async function getAll() {
     const result = await browser.storage.local.get(KEY);
     return Array.isArray(result[KEY]) ? result[KEY] : [];
   }
-
-  async function setAll(markers) {
-    await browser.storage.local.set({ [KEY]: markers });
-    return markers;
-  }
-
-  async function add(marker) {
-    const markers = await getAll();
-    markers.push(marker);
-    await setAll(markers);
-    return marker;
-  }
-
-  async function update(id, patch) {
-    const markers = await getAll();
-    const index = markers.findIndex((m) => m.id === id);
-    if (index === -1) return null;
-    markers[index] = { ...markers[index], ...patch };
-    await setAll(markers);
-    return markers[index];
-  }
-
-  async function remove(id) {
-    const markers = await getAll();
-    await setAll(markers.filter((m) => m.id !== id));
-  }
-
-  ns.core.store = { KEY, getAll, setAll, add, update, remove };
+  function mutate(op, args) { return browser.runtime.sendMessage({ type: "VTM_MARKER_MUTATE", op, ...args }); }
+  const add = marker => mutate("add", { marker });
+  const update = (id, patch) => mutate("update", { id, patch });
+  const adjust = (id, delta) => mutate("adjust", { id, delta });
+  const remove = id => mutate("delete", { id });
+  const restore = ids => mutate("restore", { ids });
+  ns.core.store = { KEY, getAll, add, update, adjust, remove, restore };
 })();

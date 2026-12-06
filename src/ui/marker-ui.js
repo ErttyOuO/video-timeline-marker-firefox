@@ -10,6 +10,8 @@
   let adjustmentQueue = Promise.resolve();
   let noteSaveTimer = null;
   let pendingNoteSave = null;
+  let noteSaving = false;
+  let undoTimer = null;
   let noteSaveQueue = Promise.resolve();
   let swallowNextPlayerClick = false;
   let swallowClickResetTimer = null;
@@ -54,7 +56,7 @@
 
   function schedulePanelFade() {
     clearFadeTimer();
-    if (!fadeArmed) return;
+    if (!fadeArmed || pendingNoteSave || noteSaving) return;
 
     const panel = document.querySelector("#vtm-panel");
     if (!panel?.classList.contains("vtm-open")) return;
@@ -62,7 +64,7 @@
 
     fadeTimer = window.setTimeout(() => {
       fadeTimer = null;
-      if (!fadeArmed || !panel.classList.contains("vtm-open") || panel.matches(":hover")) return;
+      if (!fadeArmed || pendingNoteSave || noteSaving || !panel.classList.contains("vtm-open") || panel.matches(":hover")) return;
       setPanelFaded(true);
     }, FADE_DELAY_MS);
   }
@@ -83,6 +85,7 @@
     const button = document.getElementById("vtm-mark-button");
     const fullscreenButton = document.getElementById("vtm-mark-button-fullscreen");
     if (root) root.style.display = visible ? "" : "none";
+    if (!visible) parkPlayerMarkButton();
 
     for (const candidate of [button, fullscreenButton]) {
       if (!candidate) continue;
@@ -357,7 +360,8 @@
     for (const property of [
       "--vtm-yt-width", "--vtm-yt-height", "--vtm-yt-radius", "--vtm-yt-font-size", "--vtm-yt-font-weight",
       "--vtm-yt-compact-width", "--vtm-yt-micro-width",
-      "--vtm-yt-player-width", "--vtm-yt-player-height"
+      "--vtm-yt-player-width", "--vtm-yt-player-height",
+      "--vtm-twitch-player-width", "--vtm-twitch-player-height"
     ]) {
       button.style.removeProperty(property);
     }
@@ -446,7 +450,6 @@
       if (node === boundary) break;
       node = node.parentElement;
     }
-
     node = b;
     while (node) {
       if (ancestors.has(node)) return node;
@@ -509,6 +512,51 @@
     return null;
   }
 
+  function getTwitchFullscreenPlayer() {
+    const player = document.fullscreenElement;
+    if (!player) return null;
+    return player.matches("video") || player.querySelector("video") ? player : null;
+  }
+
+  function getTwitchFullscreenPlacement(player = getTwitchFullscreenPlayer()) {
+    const host = player?.querySelector(".player-controls__right-control-group");
+    if (!host) return null;
+
+    // Twitch wraps native controls in several layers; insert beside the whole
+    // control slot instead of assuming the button itself is a direct child.
+    const referenceButton = host.querySelector('button[data-a-target="player-theatre-mode-button"]')
+      || host.querySelector('button[data-a-target="player-fullscreen-button"]');
+    return { host, before: directChildContaining(host, referenceButton), referenceButton };
+  }
+
+  function mountTwitchFullscreenButton(button, placement) {
+    if (!button || !placement?.host) return false;
+    const slot = ensureTwitchInlineSlot();
+    if (placement.before) {
+      if (slot.parentElement !== placement.host || slot.nextSibling !== placement.before) {
+        placement.host.insertBefore(slot, placement.before);
+      }
+    } else if (slot.parentElement !== placement.host) {
+      placement.host.appendChild(slot);
+    }
+    if (button.parentElement !== slot) slot.appendChild(button);
+    slot.style.marginRight = "0";
+
+    clearButtonInlineMetrics(button);
+    button.classList.remove("vtm-fallback-mounted", "vtm-mobile-fab", "vtm-twitch-anchor-mounted", "vtm-youtube-fullscreen-mounted", "vtm-youtube-normal-mounted", "ytp-button");
+    button.classList.add("vtm-inline-mounted", "vtm-twitch-fullscreen-mounted");
+    button.dataset.vtmPlacement = "twitch-fullscreen-controls";
+    button.style.display = "inline-flex";
+
+    const rect = placement.referenceButton?.getBoundingClientRect();
+    if (rect?.width > 0 && rect.height > 0) {
+      button.style.setProperty("--vtm-twitch-player-width", `${Math.round(rect.width)}px`);
+      button.style.setProperty("--vtm-twitch-player-height", `${Math.round(rect.height)}px`);
+    }
+    // Parent controls own visibility, including when they are already hidden.
+    return true;
+  }
+
   function ensureTwitchInlineSlot() {
     let slot = document.getElementById(TWITCH_SLOT_ID);
     if (slot) return slot;
@@ -555,8 +603,10 @@
     }
     slot.style.marginRight = `${gap}px`;
 
-    button.classList.remove("vtm-fallback-mounted", "vtm-twitch-anchor-mounted", "vtm-youtube-fullscreen-mounted", "vtm-youtube-normal-mounted");
+    clearButtonInlineMetrics(button);
+    button.classList.remove("vtm-fallback-mounted", "vtm-mobile-fab", "vtm-twitch-anchor-mounted", "vtm-twitch-fullscreen-mounted", "vtm-youtube-fullscreen-mounted", "vtm-youtube-normal-mounted");
     button.classList.add("vtm-inline-mounted");
+    button.dataset.vtmPlacement = "twitch-channel-actions";
     button.style.position = "relative";
     button.style.left = "auto";
     button.style.top = "auto";
@@ -847,7 +897,6 @@
 
       // 中文／日文等 IME 正在組字時，Enter 只負責確認候選字，不能誤關面板。
       if (event.isComposing || event.keyCode === 229) return;
-
       // Shift+Enter 明確保留換行；一般 Enter = 確認目前備註、儲存並關閉 UI。
       if (event.shiftKey) {
         event.stopImmediatePropagation();
@@ -857,7 +906,7 @@
       event.preventDefault();
       event.stopImmediatePropagation();
       queueNoteAutoSave(note.value);
-      void flushPendingNoteSave().finally(() => closePanel());
+      void closePanel();
     });
 
     // 點面板外就關閉。若這一下是點在影片畫面本身，只消失面板，
@@ -867,7 +916,8 @@
       const markButton = document.getElementById("vtm-mark-button");
       const fullscreenMarkButton = document.getElementById("vtm-mark-button-fullscreen");
       if (!panel.classList.contains("vtm-open")) return;
-      if (panel.contains(event.target) || markButton?.contains(event.target) || fullscreenMarkButton?.contains(event.target)) return;
+      if (root.contains(event.target) || markButton?.contains(event.target) || fullscreenMarkButton?.contains(event.target)
+          || document.getElementById(PLAYER_BUTTON_ID)?.contains(event.target)) return;
 
       const swallowPlayerClick = isPlayerSurfaceClick(event.target);
       if (swallowPlayerClick) {
@@ -884,7 +934,7 @@
     }, true);
 
     document.addEventListener("click", (event) => {
-      if (!swallowNextPlayerClick) return;
+      if (!swallowNextPlayerClick || root.contains(event.target)) return;
       swallowNextPlayerClick = false;
       if (swallowClickResetTimer !== null) {
         window.clearTimeout(swallowClickResetTimer);
@@ -953,16 +1003,30 @@
       parkFullscreenMarkButton(fullscreenButton);
       parkPlayerMarkButton();
 
-      const placement = getTwitchPlacement();
+      const fullscreenPlayer = getTwitchFullscreenPlayer();
+      // Keep the panel in the fullscreen subtree, but outside the controls that
+      // Twitch auto-hides. Native video-only fullscreen cannot host HTML UI.
+      const rootHost = fullscreenPlayer && !fullscreenPlayer.matches("video")
+        ? fullscreenPlayer
+        : document.documentElement;
+      if (root.parentElement !== rootHost) rootHost.appendChild(root);
+
       button.classList.remove("vtm-fallback-mounted", "vtm-twitch-anchor-mounted", "ytp-button");
-      if (placement && mountTwitchButtonInline(button, placement)) return;
+      if (fullscreenPlayer) {
+        const placement = getTwitchFullscreenPlacement(fullscreenPlayer);
+        if (placement && mountTwitchFullscreenButton(button, placement)) return;
+      } else {
+        const placement = getTwitchPlacement();
+        if (placement && mountTwitchButtonInline(button, placement)) return;
+      }
 
       const staleSlot = document.getElementById(TWITCH_SLOT_ID);
       if (staleSlot?.contains(button)) document.documentElement.appendChild(button);
       staleSlot?.remove();
       clearButtonInlineMetrics(button);
-      button.classList.remove("vtm-inline-mounted");
-      if (showMobileFab(button)) return;
+      button.classList.remove("vtm-inline-mounted", "vtm-twitch-fullscreen-mounted", "vtm-mobile-fab");
+      delete button.dataset.vtmPlacement;
+      if (!fullscreenPlayer && showMobileFab(button)) return;
       button.style.display = "none";
       return;
     }
@@ -971,7 +1035,7 @@
     const twitchSlot = document.getElementById(TWITCH_SLOT_ID);
     if (twitchSlot?.contains(button)) document.documentElement.appendChild(button);
     twitchSlot?.remove();
-    button.classList.remove("vtm-twitch-anchor-mounted");
+    button.classList.remove("vtm-twitch-anchor-mounted", "vtm-twitch-fullscreen-mounted");
     clearButtonInlineMetrics(button);
 
     // 全螢幕時使用右上角專用按鈕；其他模式一律在播放器控制列放一顆穩定入口。
@@ -1113,14 +1177,13 @@
     root.querySelector("#vtm-list-view").classList.toggle("is-active", mode === "list");
   }
 
-  function currentMediaKey(source) {
-    if (!source) return null;
-    return `${source.platform || currentPlatform}:${source.mediaId || source.canonicalUrl || source.originalUrl || "unknown"}`;
+  function currentMediaKey(source, allMarkers = []) {
+    return globalThis.__VTM_MEDIA__.key(source, allMarkers);
   }
 
   function markerTimelineSecondsForSort(marker) {
     const value = marker?.vodResolution?.resolvedPositionSeconds ?? marker?.positionSeconds ?? marker?.timeline?.playerCurrentTime;
-    const seconds = Number(value);
+    const seconds = value == null ? NaN : Number(value);
     return Number.isFinite(seconds) ? Math.max(0, seconds) : null;
   }
 
@@ -1134,11 +1197,13 @@
   }
 
   async function getMarkersForCurrent() {
-    const key = currentMediaKey(frozen);
+    const source = frozen;
     const markers = await ns.core.store.getAll();
+    const pool = source ? [...markers, source] : markers;
+    const key = currentMediaKey(source, pool);
     if (!key) return [];
     return markers
-      .filter((marker) => currentMediaKey(marker) === key)
+      .filter((marker) => currentMediaKey(marker, pool) === key)
       .sort(compareMarkersByTimelineAsc);
   }
 
@@ -1218,7 +1283,9 @@
 
     item.querySelector('[data-action="delete"]').addEventListener("click", async () => {
       if (!(await confirmDeleteMarker())) return;
-      await ns.core.store.remove(marker.id);
+      if (!await flushPendingNoteSave()) return;
+      const deleted = await ns.core.store.remove(marker.id);
+      showUndo(deleted);
       if (marker.id === activeMarkerId) {
         activeMarkerId = null;
         setCurrentMarkerControlsEnabled(false);
@@ -1294,12 +1361,12 @@
 
   function markerUrl(marker) {
     const seconds = marker.vodResolution?.resolvedPositionSeconds ?? marker.positionSeconds ?? marker.timeline?.playerCurrentTime;
-    if (marker.platform === "youtube" && marker.mediaId && Number.isFinite(Number(seconds))) {
+    if (marker.platform === "youtube" && marker.mediaId && seconds != null && Number.isFinite(Number(seconds))) {
       return `https://www.youtube.com/watch?v=${encodeURIComponent(marker.mediaId)}&t=${Math.floor(Number(seconds))}s`;
     }
     if (marker.platform === "twitch") {
       const vodId = marker.vodResolution?.vodId || (marker.mediaType === "vod" ? marker.mediaId : null);
-      if (vodId && Number.isFinite(Number(seconds))) {
+      if (vodId && seconds != null && Number.isFinite(Number(seconds))) {
         return `https://www.twitch.tv/videos/${vodId}?t=${twitchTime(seconds)}`;
       }
     }
@@ -1352,16 +1419,18 @@
     positionPanel();
   }
 
-  function closePanel() {
+  async function closePanel() {
     const root = document.getElementById("vtm-root");
     if (!root) return;
+    const closingId = activeMarkerId;
+    if (!await flushPendingNoteSave()) return;
+    if (closingId !== activeMarkerId || pendingNoteSave) return;
     resetPanelFade();
     root.querySelector("#vtm-panel").classList.remove("vtm-open");
-    void flushPendingNoteSave();
   }
 
   async function switchView(mode) {
-    if (mode === "list") await flushPendingNoteSave();
+    if (mode === "list" && !await flushPendingNoteSave()) return;
     updateTabState(mode);
     if (mode === "list") await renderCurrentList();
     requestAnimationFrame(positionPanel);
@@ -1370,27 +1439,31 @@
   async function openCapturePanel() {
     if (captureInProgress) return false;
     captureInProgress = true;
+    const noteField = document.getElementById("vtm-note");
+    if (noteField) noteField.readOnly = true;
     try {
       if (!currentCapture) return false;
-      await flushPendingNoteSave();
-      resetPanelFade();
-      frozen = currentCapture();
-      if (!frozen) return false;
-
+      const capturedAt = new Date().toISOString();
+      const captured = currentCapture();
+      if (!captured?.mediaId) return false;
       const marker = {
-        ...frozen,
+        ...captured,
         id: markerId(),
-        capturedAt: new Date().toISOString(),
+        capturedAt,
         note: "",
-        vodResolution: frozen.mediaType === "live" && currentPlatform === "twitch"
+        vodResolution: captured.mediaType === "live" && currentPlatform === "twitch"
           ? { status: "pending", vodId: null, vodUrl: null, resolvedPositionSeconds: null }
           : { status: "not_needed", vodId: null, vodUrl: null, resolvedPositionSeconds: null }
       };
 
       // 點下標記按鈕的瞬間就先保存。後續 UI 僅負責補充／更新備註。
-      await ns.core.store.add(marker);
-      activeMarkerId = marker.id;
-      frozen = marker;
+      if (!await flushPendingNoteSave()) return false;
+      // Do not replace the previous visible marker until the new write succeeds.
+      const created = await ns.core.store.add(marker);
+      if (!created?.id) throw new Error("marker_save_failed");
+      resetPanelFade();
+      activeMarkerId = created.id;
+      frozen = created;
       setCurrentMarkerControlsEnabled(true);
 
       const scrollXBefore = window.scrollX;
@@ -1426,18 +1499,19 @@
       return false;
     } finally {
       captureInProgress = false;
+      if (noteField) noteField.readOnly = false;
     }
   }
 
   function markerPositionSeconds(marker) {
     const value = marker?.vodResolution?.resolvedPositionSeconds ?? marker?.positionSeconds ?? marker?.timeline?.playerCurrentTime;
-    return Number.isFinite(Number(value)) ? Number(value) : null;
+    return value != null && Number.isFinite(Number(value)) ? Number(value) : null;
   }
 
   function clampAdjustedSeconds(value, marker) {
     let next = Math.max(0, Number(value) || 0);
-    const duration = Number(marker?.timeline?.duration);
-    if (Number.isFinite(duration) && duration >= 0) next = Math.min(next, duration);
+    const duration = marker?.timeline?.duration;
+    if (duration != null && Number.isFinite(Number(duration)) && Number(duration) >= 0) next = Math.min(next, Number(duration));
     return next;
   }
 
@@ -1451,38 +1525,21 @@
   }
 
   function queueCurrentMarkerTimeAdjustment(deltaSeconds) {
+    const id = activeMarkerId;
+    if (!id) return;
     adjustmentQueue = adjustmentQueue
-      .then(() => adjustCurrentMarkerTime(deltaSeconds))
-      .catch((error) => console.error("[VTM] marker time adjustment failed", error));
+      .then(() => adjustCurrentMarkerTime(deltaSeconds, id))
+      .catch(error => { console.error("[VTM] marker time adjustment failed", error); window.alert(t("operationFailed", [String(error.message || error)])); });
   }
 
-  async function adjustCurrentMarkerTime(deltaSeconds) {
-    if (!activeMarkerId || !frozen) return;
-    await flushPendingNoteSave();
-    const current = markerPositionSeconds(frozen);
-    if (current === null) return;
-
-    const next = clampAdjustedSeconds(current + Number(deltaSeconds || 0), frozen);
-    const timeline = {
-      ...(frozen.timeline || {}),
-      // 保留原始 playerCurrentTime 作為 capture diagnostics；手動微調只改最終標記位置。
-      estimatedVodPosition: next,
-      manualAdjustmentSeconds: Number(frozen.timeline?.manualAdjustmentSeconds || 0) + (next - current)
-    };
-    const patch = {
-      positionSeconds: next,
-      timeline
-    };
-    if (frozen.vodResolution?.resolvedPositionSeconds !== null && frozen.vodResolution?.resolvedPositionSeconds !== undefined) {
-      patch.vodResolution = { ...frozen.vodResolution, resolvedPositionSeconds: next };
-    }
-    const updated = await ns.core.store.update(activeMarkerId, patch);
-    if (!updated) return;
-
+  async function adjustCurrentMarkerTime(deltaSeconds, id = activeMarkerId) {
+    if (!id || !await flushPendingNoteSave()) return;
+    const updated = await ns.core.store.adjust(id, deltaSeconds);
+    if (!updated || activeMarkerId !== id) return;
     frozen = updated;
     updateCaptureTimeDisplay();
     await renderCurrentList();
-    armPanelFadeAfterSave();
+    if (activeMarkerId === id) armPanelFadeAfterSave();
   }
 
   // 自訂刪除確認視窗：1 秒內滑鼠沒有在視窗內移動就自動確定刪除；
@@ -1503,10 +1560,11 @@
   }
 
   async function deleteCurrentMarker() {
-    if (!activeMarkerId) return;
-    if (!(await confirmDeleteMarker())) return;
-    await flushPendingNoteSave();
-    await ns.core.store.remove(activeMarkerId);
+    const id = activeMarkerId;
+    if (!id || !(await confirmDeleteMarker()) || !await flushPendingNoteSave()) return;
+    const deleted = await ns.core.store.remove(id);
+    showUndo(deleted);
+    if (activeMarkerId !== id) return;
     activeMarkerId = null;
     setCurrentMarkerControlsEnabled(false);
     await renderCurrentList();
@@ -1521,8 +1579,13 @@
     }
   }
 
+  function warnPendingDraft(event) {
+    if (pendingNoteSave || noteSaving) { event.preventDefault(); event.returnValue = true; }
+  }
+
   function queueNoteAutoSave(value) {
     if (!activeMarkerId) return;
+    window.addEventListener("beforeunload", warnPendingDraft);
     clearNoteSaveTimer();
     pendingNoteSave = {
       markerId: activeMarkerId,
@@ -1534,24 +1597,63 @@
     }, NOTE_SAVE_DEBOUNCE_MS);
   }
 
+  function setNoteStatus(key, error = false) {
+    const status = document.getElementById("vtm-save-status");
+    if (status) { status.textContent = t(key); status.classList.toggle("vtm-save-error", error); }
+    if (error) { resetPanelFade(); }
+  }
+
   function flushPendingNoteSave() {
     clearNoteSaveTimer();
-    const pending = pendingNoteSave;
-    if (!pending) return noteSaveQueue;
-    pendingNoteSave = null;
-
-    noteSaveQueue = noteSaveQueue
-      .then(async () => {
-        const updated = await ns.core.store.update(pending.markerId, { note: pending.note.trim() });
-        if (updated && frozen?.id === pending.markerId) frozen = updated;
-        if (updated) void renderCapturePreview();
-        return updated;
-      })
-      .catch((error) => {
-        console.error("[VTM] note auto-save failed", error);
-        return null;
-      });
+    // Every caller waits for the same serialized queue. The draft is removed
+    // only after a successful write of that exact revision.
+    noteSaveQueue = noteSaveQueue.catch(() => false).then(async () => {
+      while (pendingNoteSave) {
+        const draft = pendingNoteSave;
+        noteSaving = true;
+        setNoteStatus("noteSaving");
+        try {
+          const updated = await ns.core.store.update(draft.markerId, { note: draft.note.trim() });
+          if (!updated) throw new Error("marker_missing");
+          if (pendingNoteSave === draft) pendingNoteSave = null;
+          if (activeMarkerId === draft.markerId) frozen = updated;
+          void renderCapturePreview().catch(error => console.warn("[VTM] preview failed", error));
+        } catch (error) {
+          console.error("[VTM] note auto-save failed", error);
+          setNoteStatus("noteSaveFailed", true);
+          return false;
+        } finally { noteSaving = false; }
+      }
+      window.removeEventListener("beforeunload", warnPendingDraft);
+      setNoteStatus("markerSavedHint");
+      return true;
+    });
     return noteSaveQueue;
+  }
+
+  function showUndo(items) {
+    if (!items?.length) return;
+    const root = ensureRoot();
+    let toast = root.querySelector("#vtm-delete-undo");
+    if (!toast) {
+      toast = document.createElement("button");
+      toast.id = "vtm-delete-undo";
+      toast.type = "button";
+      toast.style.cssText = "position:fixed;bottom:70px;right:16px;pointer-events:auto;padding:8px 14px;border-radius:8px;background:#252525;color:white;border:1px solid #777;cursor:pointer";
+      root.appendChild(toast);
+    }
+    clearTimeout(undoTimer);
+    toast.textContent = t("undoDelete");
+    toast.hidden = false;
+    toast.onclick = async event => {
+      event.stopPropagation();
+      try {
+        await ns.core.store.restore(items.map(m => m.id));
+        toast.hidden = true;
+        await renderCurrentList();
+      } catch (error) { window.alert(t("operationFailed", [String(error.message || error)])); }
+    };
+    undoTimer = setTimeout(() => { toast.hidden = true; }, 3000);
   }
 
   function isInteractiveControl(target) {
@@ -1580,13 +1682,29 @@
     if (!button) return false;
 
     // 手機浮動按鈕：只要頁面上仍找不到原生位置，就視為有效，避免每 2 秒重掛。
-    if (IS_MOBILE && button.classList.contains("vtm-mobile-fab") && isVisibleElement(button)) {
+    if (IS_MOBILE && (platform !== "twitch" || !document.fullscreenElement) && button.classList.contains("vtm-mobile-fab") && isVisibleElement(button)) {
       const nativePlacement = platform === "twitch" ? getTwitchPlacement() : getYouTubePlacement()?.host;
       if (!nativePlacement) return true;
     }
 
     if (platform === "twitch") {
       const slot = document.getElementById(TWITCH_SLOT_ID);
+      const root = document.getElementById("vtm-root");
+      const fullscreenPlayer = getTwitchFullscreenPlayer();
+      if (fullscreenPlayer) {
+        const placement = getTwitchFullscreenPlacement(fullscreenPlayer);
+        if (!placement || root?.parentElement !== fullscreenPlayer) return false;
+        const mounted = slot?.parentElement === placement.host
+          && button.parentElement === slot
+          && button.classList.contains("vtm-twitch-fullscreen-mounted")
+          && (!placement.before || slot.nextSibling === placement.before);
+        // Auto-hidden controls are still a valid mount. If Twitch replaces or
+        // creates the controls late, repair just this slot on the existing tick.
+        return mounted || mountTwitchFullscreenButton(button, placement);
+      }
+      if (button.classList.contains("vtm-twitch-fullscreen-mounted")
+        || root?.parentElement !== document.documentElement) return false;
+
       const followButton = getTwitchFollowAnchor();
       if (slot?.isConnected && button.parentElement === slot && isVisibleElement(followButton)) {
         // 穩定狀態只同步原生 Follow 尺寸；位置本身完全交給 Twitch 的原生 layout。
@@ -1626,6 +1744,7 @@
     const root = ensureRoot();
     moveRoot(root, platform);
     setVisible(true);
+    if (platform === "twitch") positionPanel();
   }
 
   ns.ui.marker = { mount, setVisible, isInlinePlacementValid, refreshPlacement, openCapturePanel };
