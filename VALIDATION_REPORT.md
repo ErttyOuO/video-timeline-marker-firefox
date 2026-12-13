@@ -1,30 +1,26 @@
-# Validation Report
+# v1.5.2 測試紀錄
 
-## Version
+2026-12-13 · Windows · 本機測試 · 未簽署 XPI
 
-1.4.3
+| 測試 | 結果 | 範圍 |
+| --- | --- | --- |
+| Node.js | 12 / 12 通過 | 並行操作、模擬 Drive 同步、離線刪除、TXT 與語系 |
+| Playwright Firefox 146.0.1 | 6 / 6 通過 | 模擬網站與擴充套件 API，涵蓋標記、復原、篩選、匯入及三語介面 |
+| Firefox 162.0 | 通過 | 獨立設定檔暫時安裝 XPI，驗證實際背景訊息、本機儲存、匯入頁及工具列面板 |
+| XPI 內容 | 42 個檔案一致 | 逐檔比對儲存庫內的執行檔案與本機版本封裝 |
 
-## Checks performed
+## 面板寬度
 
-- Confirmed `manifest.json` version is `1.3.9`.
-- Confirmed the YouTube inline button CSS specifies 40px height, 20px radius, 16px horizontal padding, `rgba(255, 255, 255, 0.1)`, `#f1f1f1`, Roboto 14px/500, no border, and no shadow.
-- Confirmed existing YouTube button DOM and event handlers remain unchanged.
-- Confirmed Twitch styling selectors remain outside the YouTube override.
-- Confirmed the XPI archive can be created and contains the updated manifest and CSS.
+v1.5.1 在 Firefox 工具列曾量到 800 px，內容只佔 440 px。v1.5.2 使用 30 筆長標題範例資料連開五次，動畫結束後均為 440 px。另以 Playwright 模擬 320、390、440、800 px 視窗，面板分別為 320、390、440、440 px，未出現水平溢位。
 
-## Test status
+## 重跑方式
 
-Static validation passed. A live Firefox/YouTube visual check still requires loading the rebuilt XPI in Firefox and comparing the rendered button against the captured reference.
+在儲存庫根目錄執行。最後一項需提供本機 XPI 路徑，並安裝 Firefox、Selenium 和 geckodriver。
 
-- Verified popup JavaScript with `node --check`.
-- Verified thumbnail setting defaults on and can be disabled from the gear control.
+```sh
+node tests/audit-regression.cjs
+python tests/browser-regression.py --browser firefox
+python tests/xpi-smoke.py --xpi /path/to/video-timeline-marker-firefox-v1.5.2.xpi
+```
 
-- Verified popup JavaScript with `node --check`.
-- Verified the popup template includes settings import, filter toggle, and ±5 second controls.
-- Live Firefox rendering was not run in this environment.
-
-- Verified settings and batch-selection markup with `node --check` on popup.js.
-
-- Verified popup JavaScript syntax and XPI archive after the icon/layout/theme CSS update.
-
-- Verified the combined second-row toolbar markup and reduced-contrast CSS.
+本輪未登入 Google、未連線測試真實 YouTube 或 Twitch 播放頁，也未使用 Android 實機。歷史測試見 [v1.5.0 審查紀錄](docs/AUDIT_FIX_1.5.0.md)。

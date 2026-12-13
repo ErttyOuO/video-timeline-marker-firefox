@@ -1,10 +1,10 @@
-# AMO Reviewer Notes — Version 1.2.3
+# AMO Reviewer Notes — Version 1.5.2
 
 ## Overview
 
 Video Timeline Marker for YouTube & Twitch is a Firefox WebExtension for creating timestamp markers and notes on supported YouTube and Twitch playback pages, managing them in a popup, and importing/exporting TXT timelines.
 
-Version 1.2.3 includes an **optional** Google Drive synchronization feature. The core marker functionality remains local-first and fully usable without a Google account.
+The extension includes an **optional** Google Drive synchronization feature. The core marker functionality remains local-first and fully usable without a Google account.
 
 ## Google Drive synchronization
 
@@ -118,4 +118,3 @@ Website: https://github.com/ErttyOuO
 The extension uses a Google OAuth **Desktop/Installed App** public client ID with PKCE. The authorization URL does not use incremental authorization (`include_granted_scopes` is intentionally absent), because Google documents incremental authorization as unsupported for installed apps. Only `https://www.googleapis.com/auth/drive.appdata` is requested.
 ### `scripting` permission (v1.2.10)
 Used only from the popup when the user presses Add marker on an already-open YouTube/Twitch tab and the declared content script is not reachable (commonly after an extension update without a page reload). The extension reinjects its own bundled content-script files into that supported host-permission tab, then captures the current playback time. No remote code is loaded or executed.
-

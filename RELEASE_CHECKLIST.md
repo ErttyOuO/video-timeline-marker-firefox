@@ -1,8 +1,8 @@
-# Firefox AMO Release Checklist — v1.2.3
+# Firefox AMO Release Checklist — v1.5.2
 
 ## 已完成於本 Release Kit
 
-- [x] Version: `1.2.3`
+- [x] Version: `1.5.2`
 - [x] Extension ID: `video-timeline-marker@erttyouo`
 - [x] Firefox minimum version: `140.0`
 - [x] `data_collection_permissions.required = ["none"]` + optional Google Drive sync categories declared
@@ -23,11 +23,10 @@
 ## 你在 AMO 網站需要完成
 
 - [ ] 登入 Firefox Add-ons Developer Hub。
-- [ ] 建立新擴充功能並選擇「On this site / AMO」發佈。
-- [ ] 上傳 `video-timeline-marker-firefox-v1.2.3-amo-upload.xpi`。
+- [ ] 在既有擴充功能頁面選擇上傳新版本。
+- [ ] 上傳 `video-timeline-marker-firefox-v1.5.2.xpi`。
 - [ ] 讓 AMO Validator 跑完；若出現 warning，先確認再繼續。
 - [ ] Name：使用 AMO_LISTING_ZH-TW / EN 中的正式名稱。
-- [ ] Preferred slug：`video-timeline-marker-youtube-twitch`（若已被使用，AMO 會要求改名）。
 - [ ] Summary：貼對應語言的 Summary。
 - [ ] Description：貼對應語言的 Description。
 - [ ] Categories：優先選 Photos, Music & Videos；第二分類可選 Bookmarks。
@@ -38,15 +37,7 @@
 - [ ] Reviewer Notes：貼 `REVIEWER_NOTES.md`。
 - [ ] Release Notes：貼 `RELEASE_NOTES.md`。
 - [ ] 上傳 4～5 張商店截圖。
-- [ ] 若建立公開 GitHub repo，建議名稱：`video-timeline-marker`，並放入 v1.2.3 source + LICENSE + PRIVACY_POLICY。
 - [ ] 正式送審前用乾淨 Firefox profile 再測一次 YouTube / Twitch / Popup / TXT 匯出。
-
-## 建議公開 GitHub Repo（尚未假設已存在）
-
-建議建立：`https://github.com/ErttyOuO/video-timeline-marker`
-
-建立完成後，再把 AMO Homepage / Source Code URL 指向該 repo；目前 manifest 的 homepage 只指向你的 GitHub profile，避免引用尚未存在的網址。
-
 
 ## v1.1.0 feature checks
 

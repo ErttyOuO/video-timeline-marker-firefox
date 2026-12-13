@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.2 - 2026-12-13
+
+- Keep the Firefox toolbar popup at its preferred 440 px width during initial layout while allowing narrower panels to shrink.
+- Test repeated toolbar openings in Firefox and check for horizontal overflow at 320, 390, 440 and 800 px.
+
+## 1.5.1 - 2026-12-12
+
+- Merge note and position edits independently when both clients supply field timestamps.
+- Improve offline deletion handling and narrow popup layout.
+
 ## 1.5.0 - 2026-12-06
 
 - Centralized marker mutations and atomic marker/version/trash writes; preserved edits made while cloud sync waits.

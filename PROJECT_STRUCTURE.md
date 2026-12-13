@@ -1,7 +1,7 @@
 # PROJECT_STRUCTURE.md
 
 ```text
-video-timeline-marker-firefox-v1.2.3/
+video-timeline-marker-firefox/
 ├─ manifest.json
 ├─ README.md
 ├─ PROJECT_STRUCTURE.md
@@ -10,10 +10,11 @@ video-timeline-marker-firefox-v1.2.3/
 │  ├─ zh_TW/messages.json
 │  └─ zh_CN/messages.json
 ├─ icons/
+├─ tests/                     # Node、Playwright 與 Firefox XPI 測試
 ├─ docs/
-│  ├─ TEST_PLAN.md
-│  ├─ GOOGLE_DRIVE_SYNC_SETUP.md
-│  └─ TWITCH_LIVE_RESEARCH.md
+│  ├─ AUDIT_FIX_1.5.0.md
+│  ├─ popup-dark.png
+│  └─ popup-light.png
 └─ src/
    ├─ background/background.js
    ├─ content/
@@ -21,6 +22,9 @@ video-timeline-marker-firefox-v1.2.3/
    │  ├─ twitch-content.js
    │  └─ popup-capture-bridge.js # popup 直接擷取目前播放時間；可按需補注入到既有分頁
    ├─ core/
+   │  ├─ confirm-dialog.css
+   │  ├─ confirm-dialog.js
+   │  ├─ media-identity.js
    │  ├─ namespace.js
    │  ├─ i18n.js
    │  ├─ marker-store.js

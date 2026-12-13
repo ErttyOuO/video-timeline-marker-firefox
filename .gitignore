@@ -8,3 +8,10 @@ _to_delete/
 *.zip
 .DS_Store
 Thumbs.db
+
+__pycache__/
+*.py[cod]
+.env
+.env.*
+*.pem
+*.key

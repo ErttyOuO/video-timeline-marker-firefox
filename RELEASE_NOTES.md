@@ -1,3 +1,17 @@
+# Release notes
+
+## v1.5.2 (2026-12-13)
+
+修正 Firefox 工具列面板開啟時偶爾過寬、右側留白的問題。面板在桌面預設為 440 px，窄視窗仍可自動縮小。這次更新沿用原有標記與權限。
+
+Fixed intermittent blank space on the right of the Firefox toolbar popup. It opens at 440 px on desktop and adapts to narrower windows. No new permissions or marker migration are required.
+
+## v1.5.1 (2026-12-12)
+
+支援分別合併不同裝置上的備註和時間修改，並改善離線刪除及窄面板排版。建議所有同步裝置一起更新。
+
+Compatible clients can merge note and timestamp edits independently. Offline deletion handling and narrow panel layout have also been improved.
+
 ## v1.5.0 (2026-12-06)
 
 Audit-driven repair for B01–B30. Local data mutations are centralized in the background; sync no longer commits a pre-network snapshot. Permanent deletion evidence survives offline operation; unsent purges stay visible and retryable. The Drive client refuses unsafe unconditional overwrites. TXT v2 preserves multiline notes; the new importer also accepts legacy TXT. Twitch sessions, capture/save timing, fullscreen confirmation, popup filtering and keyboard/mobile layout have been corrected.

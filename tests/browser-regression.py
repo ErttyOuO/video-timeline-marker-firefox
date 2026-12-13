@@ -313,6 +313,10 @@ def test_popup(context):
     key="twitch:live:channel:start:2026-01-01T10:00:00.000Z"
     page=popup_setup(context,{KEY:[marker("A"),twitch],"vtm_popup_group_collapse_v1":{key:False},"vtm_popup_list_filter_v1":{"platform":"youtube","channel":"all"}})
     try:
+        for width in (320, 390, 440, 800):
+            page.set_viewport_size({"width": width, "height": 600})
+            page.wait_for_function("w => innerWidth === w && document.body.clientWidth === Math.min(w, 440)", arg=width, timeout=3000)
+            assert page.evaluate("document.body.scrollWidth <= document.body.clientWidth")
         assert page.locator(".filter-chip[data-filter=youtube]").evaluate("(e)=>e.classList.contains('is-active')")
         assert page.locator(".media-group").count()==1
         assert page.evaluate("(key)=>fixture.data.vtm_popup_group_collapse_v1[key]",key)==False

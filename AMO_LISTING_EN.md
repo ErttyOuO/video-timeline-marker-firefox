@@ -71,7 +71,7 @@ The interface follows the Firefox UI language and currently includes Traditional
 
 ### Optional Google Drive synchronization
 
-Version 1.2.1 can optionally synchronize timelines between Firefox installations through the user's own Google Drive `appDataFolder`. Sync is local-first, uses per-marker versions and deletion tombstones, and can be disabled at any time without deleting local markers. Google Drive is not contacted until the user explicitly opts in.
+The extension can optionally synchronize timelines between Firefox installations through the user's own Google Drive `appDataFolder`. Sync is local-first, uses per-marker versions and deletion tombstones, and can be disabled at any time without deleting local markers. Google Drive is not contacted until the user explicitly opts in.
 
 ### Privacy
 
@@ -92,7 +92,7 @@ Firefox data-transmission consent for Google Drive sync is optional (`authentica
 
 - YouTube Shorts-specific UI is intentionally unsupported.
 - Twitch Live timing is calibrated from Twitch's live elapsed-time UI rather than the direct VOD-style `currentTime` model.
-- Twitch OAuth / Helix automatic Live-to-VOD resolution is not included in version 1.0.0.
+- Twitch OAuth / Helix automatic Live-to-VOD resolution is not included.
 
 This is an independent extension and is not affiliated with or endorsed by YouTube, Google, or Twitch.
 

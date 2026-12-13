@@ -100,7 +100,7 @@ YouTube 一般觀看模式會依可用空間自動使用完整版、精簡圖示
 
 ### 可選用 Google Drive 同步
 
-v1.2.1 可將時間軸同步到使用者自己的 Google Drive `appDataFolder`。同步採本機優先、per-marker version 與刪除 tombstone；中斷同步不會刪除本機標記。只有使用者主動啟用後才會連接 Google。
+可將時間軸同步到使用者自己的 Google Drive `appDataFolder`。同步採本機優先、per-marker version 與刪除 tombstone；中斷同步不會刪除本機標記。只有使用者主動啟用後才會連接 Google。
 
 ### 隱私優先
 

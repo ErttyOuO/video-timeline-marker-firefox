@@ -4,6 +4,7 @@ Requires selenium, Firefox and geckodriver already installed. Never signs in or
 uses the user's normal Firefox profile. Run: python tests/xpi-smoke.py
 """
 import argparse
+import time
 import json
 import os
 from pathlib import Path
@@ -14,7 +15,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.0.xpi"))
+parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.2.xpi"))
 parser.add_argument("--driver", default="")
 parser.add_argument("--firefox", default="")
 args = parser.parse_args()
@@ -62,7 +63,7 @@ try:
     assert installed == addon_id, installed
     open_extension_page("src/popup/popup.html")
     WebDriverWait(driver, 15).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && !!browser.runtime?.getManifest"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.0"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.2"
     result = driver.execute_async_script("""
       const done = arguments[arguments.length - 1];
       (async () => {
@@ -92,7 +93,30 @@ try:
     print("PASS actual XPI installation, extension popup, real runtime messages/storage, concurrent add and +5, trash/restore; sync disabled")
     open_extension_page("src/import/import.html")
     WebDriverWait(driver, 10).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && document.readyState === 'complete'"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.0"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.2"
     print("PASS actual XPI import page loads in disposable Firefox", driver.capabilities.get("browserVersion"))
+    # A tab cannot exercise Firefox's intrinsic toolbar popup sizing.
+    driver.execute_async_script("""
+      const done = arguments[1];
+      browser.storage.local.set({vtm_markers_v1: Array.from({length: 30}, (_, i) => ({
+        ...arguments[0], id: 'panel-' + i, mediaId: 'SmokeTest' + String(i).padStart(2, '0'),
+        title: 'Long title 影片'.repeat(15)
+      }))}).then(done)
+    """, result["markers"][0])
+    driver.set_context("chrome")
+    widget = "video-timeline-marker_erttyouo-browser-action"
+    driver.execute_script("CustomizableUI.addWidgetToArea(arguments[0], 'nav-bar')", widget)
+    for attempt in range(5):
+        driver.execute_script("document.getElementById(arguments[0]).querySelector('toolbarbutton').click()", widget)
+        panel = WebDriverWait(driver, 5).until(lambda d: d.execute_script("""
+          return [...document.querySelectorAll('panel[panelopen] browser')].find(
+            b => b.currentURI.spec.endsWith('/src/popup/popup.html'))
+        """))
+        time.sleep(0.6)  # Allow the native panel opening animation to finish.
+        width = driver.execute_script("return arguments[0].getBoundingClientRect().width", panel)
+        assert abs(width - 440) < 1, (attempt, width)
+        driver.execute_script("arguments[0].closest('panel').hidePopup()", panel)
+        time.sleep(0.3)
+    print("PASS toolbar popup stays at 440px across five openings")
 finally:
     driver.quit()

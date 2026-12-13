@@ -1,103 +1,96 @@
-# YouTube / Twitch 時間標記
+<div align="center">
+  <img src="icons/icon-128.png" width="88" alt="時間標記圖示">
+  <h1>YouTube / Twitch 時間標記</h1>
+  <p><strong>看到值得回放的片段，按一下就能記住時間，接著寫下你想留下的話。</strong></p>
+  <p>Video Timeline Marker for YouTube &amp; Twitch</p>
+  <p>
+    <a href="https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%E6%99%82%E9%96%93%E6%A8%99%E8%A8%98/"><img alt="在 Firefox Add-ons 安裝" src="https://img.shields.io/badge/Firefox_Add--ons-安裝擴充套件-6D40C7?style=for-the-badge&amp;logo=firefoxbrowser&amp;logoColor=white"></a>
+  </p>
+  <p>
+    <a href="CHANGELOG.md"><img alt="原始碼 v1.5.2" src="https://img.shields.io/badge/source-v1.5.2-7057d9"></a>
+    <img alt="Firefox 140 以上" src="https://img.shields.io/badge/Firefox-140%2B-e66000">
+    <a href="LICENSE"><img alt="MPL 2.0" src="https://img.shields.io/badge/license-MPL_2.0-24866a"></a>
+  </p>
+  <p><a href="#快速上手">快速上手</a> · <a href="#支援範圍">支援範圍</a> · <a href="#同步與隱私">同步與隱私</a> · <a href="CHANGELOG.md">更新紀錄</a></p>
+</div>
 
-_Video Timeline Marker for YouTube & Twitch_
+在 YouTube 影片、Twitch 實況或回放中留下時間點與備註。看完後，從 Firefox 工具列依影片、平台或頻道找回片段，也可以匯出 TXT 交給剪輯夥伴。
 
-[在 Firefox Add-ons 安裝 / Install on Firefox Add-ons](https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%E6%99%82%E9%96%93%E6%A8%99%E8%A8%98/) · [隱私權政策](PRIVACY_POLICY.md) · [服務條款](TERMS_OF_SERVICE.md)
+**免登入即可使用**　·　繁體中文、简体中文、English　·　選用 Google Drive 跨裝置同步
 
-**Version 1.5.0 — Firefox / AMO source**
+| 深色模式 · 依影片整理筆記 | 淺色模式 · 篩選平台與頻道 |
+| :---: | :---: |
+| ![深色面板，列出四個時間點與剪輯備註](docs/popup-dark.png) | ![淺色面板，篩選出 YouTube 影片](docs/popup-light.png) |
 
-### v1.5.0 修復版（2026-12-06）
+<sub>v1.5.2 介面預覽，使用範例資料並關閉縮圖。點選圖片可查看原尺寸。</sub>
 
-依 B01–B30 審查修正資料競態、同步與永久刪除、授權、TXT 多行備註、直播場次、時間擷取、全螢幕操作、Popup 及三語介面。既有標記 ID 與本機資料 key 不變。TXT v2 可保留完整備註，且新版可匯入舊 TXT；TXT 仍非完整備份格式。Android 140/141 可使用本機功能，但雲端同步需要支援的明確資料同意。永久清除的同步保護需要所有裝置升級。
+## 快速上手
 
-修復紀錄、回歸測試與尚待實機驗證項目：[AUDIT_FIX_1.5.0.md](docs/AUDIT_FIX_1.5.0.md)。新版 XPI 為未簽署的測試／送審候選包，非已發布 AMO 正式版。
+1. **安裝**　從 [Firefox Add-ons](https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%E6%99%82%E9%96%93%E6%A8%99%E8%A8%98/) 安裝，將「時間標記」釘選到工具列。
+2. **記下片段**　在支援的播放頁按下標記按鈕，或在工具列面板點「新增標記」。時間以按下當下為準，寫備註時影片可以繼續播放。
+3. **補上備註**　輸入內容後自動儲存。按 <kbd>Enter</kbd> 確認並關閉，<kbd>Shift</kbd> + <kbd>Enter</kbd> 換行。慢了一拍就用「−5 秒」往前調整。
+4. **回看或交稿**　展開影片找到標記，用「開啟」回到支援跳轉的片段。想分享多支影片的筆記時，用「批次選取」勾選後匯出 TXT。
 
-「YouTube / Twitch 時間標記」是給剪輯師、實況精華整理、研究者與需要記錄影片時間軸的人使用的 Firefox WebExtension。
+> [!TIP]
+> 已有舊版匯出的筆記？在面板底部開啟設定，選擇「匯入 TXT」。新版 TXT 可保留多行備註，也能讀取舊格式。TXT 適合交換時間軸，無法還原所有設定與同步狀態。
 
-它支援 YouTube 與 Twitch，可直接在播放頁建立時間標記、輸入備註、微調時間、TXT 匯入／匯出，並在 v1.2.x 加入可選用的 Google Drive 雙向同步。
+## 支援範圍
 
-## 主要功能
+| 平台 | 可以標記 | 使用時留意 |
+| --- | --- | --- |
+| YouTube | 一般影片、直播、直播回放 | 支援一般與全螢幕播放。Shorts 專用介面不支援。 |
+| Twitch | 直播、VOD 隨選影片 | 直播時間依頁面時計與播放器校準。直播結束後無法自動對應到 VOD。 |
 
-- YouTube 一般影片與直播／直播回看時間標記。
-- Twitch VOD 與直播時間標記；直播使用頁面直播時計與播放器相對校準。
-- 按下 `🔖` 的瞬間立即建立標記。
-- 備註欄自動聚焦與 450ms debounce 自動儲存。
-- `Enter` 確認並關閉，`Shift+Enter` 換行。
-- 標記 UI 開啟時可用 `+` / `-` 調整 ±5 秒。
-- 標記時間依媒體時間軸由早到晚排列。
-- Popup 依影片／直播分組，支援單筆、單片、批次與全部匯出／刪除。
-- Popup 可直接對目前播放中的 YouTube／Twitch 新增標記。
-- 可重新匯入本插件匯出的 TXT，並相容舊版輸出格式。
-- 「開啟」優先重用已存在的同一媒體分頁。
-- 繁中／簡中／英文介面。
-- YouTube 一般模式與真正全螢幕有獨立、穩定的標記按鈕掛載策略。
-- 不支援 YouTube Shorts 專用介面。
+**整理清單**　面板會記住上次選擇的平台與頻道。點標題或縮圖可展開影片，依時間順序查看標記。
 
-## v1.2.3 — Google Drive 同步
+**刪除與復原**　誤刪時可在 3 秒內復原。垃圾桶保留 30 天，手動永久清除前請先確認選取內容。
 
-同步是**可選功能**，未連接 Google Drive 時，插件行為與 v1.1.7 一樣，所有標記仍只使用 `browser.storage.local`。
+## 同步與隱私
 
-啟用同步後：
+預設將標記和備註儲存在 Firefox 本機。想在另一台電腦繼續整理時，點面板中的雲端圖示，依提示授權 Google Drive。同步資料放在自己帳號的隱藏應用程式資料夾，僅要求 `drive.appdata` 範圍。中斷連線會保留本機標記。
 
-- 使用 Google OAuth 2.0 Desktop app + PKCE；正式 OAuth Client ID 已由開發者內建，一般使用者不需自行申請或輸入。
-- 僅要求 `drive.appdata` scope。
-- 同步檔存放於使用者自己的 Google Drive 隱藏 `appDataFolder`。
-- 本機優先：新增／修改標記不等待網路。
-- 依 marker ID 與 per-marker version 做雙向 merge。
-- 使用 tombstone 同步刪除，避免另一台裝置把已刪除資料復活。
-- 兩台裝置若首次同步同時建立雲端檔，會先合併所有同名 appData 檔，再回寫主要同步檔，避免首次競態遺漏標記。
-- 自動同步：本機變更後、Firefox 啟動、Popup 開啟時、以及約每 15 分鐘。
-- Google Drive JSON 無效、schema 不支援或網路失敗時，不會覆蓋本機標記。
-- 中斷同步不會刪除本機標記。
+- **跨裝置編輯**　支援新版同步的裝置可分別合併備註和時間調整。建議所有裝置一起更新，尤其是在永久清除資料前。
+- **Android**　最低版本為 Firefox 140。Android 140、141 可用本機功能，雲端同步需要支援選用資料授權的版本。
+- **縮圖**　顯示縮圖會向圖片來源載入影像。儲存的是網址，無法當作離線圖片使用。可在設定中關閉顯示或清除快取。
 
-Google Cloud / OAuth 維護與測試說明請看 [docs/GOOGLE_DRIVE_SYNC_SETUP.md](docs/GOOGLE_DRIVE_SYNC_SETUP.md)。
+<details>
+<summary><strong>Firefox 權限用途</strong></summary>
 
-## 隱私
+| 權限 | 使用時機 |
+| --- | --- |
+| `storage`、`downloads` | 儲存標記與偏好設定、下載匯出的 TXT。 |
+| YouTube、Twitch 網域與 `scripting` | 讀取播放時間並顯示標記按鈕。若更新後舊分頁無法回應，從面板新增時可重新載入內建腳本。 |
+| `identity`、`webNavigation` | 處理 Google 登入及相容模式下的授權回呼。 |
+| `alarms`、Google API 與 OAuth 網域 | 排程自動同步、更新授權與存取 Drive 應用程式資料。 |
+| 選用的 `i.ytimg.com` | YouTube 縮圖來源。 |
 
-本擴充功能不使用分析、廣告、追蹤器或開發者後端。
+</details>
 
-預設狀態下，標記、備註與媒體資訊只存放於 Firefox `browser.storage.local`。只有使用者主動啟用 Google Drive 同步並通過 Firefox 與 Google 授權後，才會把時間軸資料傳送到該使用者自己的 Google Drive `appDataFolder`。開發者不會收到同步內容。
+[隱私權政策](PRIVACY_POLICY.md) · [服務條款](TERMS_OF_SERVICE.md)
 
-詳見 [PRIVACY_POLICY.md](PRIVACY_POLICY.md)。
+## 近期更新
 
-## 權限
+| 原始碼版本 | 變更 |
+| --- | --- |
+| **1.5.2** · 2026-12-13 | 修正首次開啟面板時右側留白、捲動後才縮回的問題。桌面預設寬度為 440 px，窄視窗會配合可用空間。 |
+| **1.5.1** · 2026-12-12 | 分別合併備註與時間變更，改善離線刪除和窄面板排版。 |
+| **1.5.0** · 2026-12-06 | 改善多分頁寫入、直播場次辨識與全螢幕操作，TXT 支援多行備註。 |
 
-- `storage`：保存本機標記、同步版本資料與同步設定。
-- `downloads`：使用者主動匯出時下載 TXT。
-- `identity`：使用 Firefox WebExtension OAuth 流程連接 Google。
-- `alarms`：低頻排程自動同步。
-- `youtube.com` / `twitch.tv`：讀取目前媒體資訊與播放器時間並插入標記 UI。
-- `www.googleapis.com` / `oauth2.googleapis.com`：只有啟用 Google Drive 同步後才用於 Drive API 與 OAuth token 更新。
+此處列出原始碼版本。商店可安裝版本以 [Firefox Add-ons](https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%E6%99%82%E9%96%93%E6%A8%99%E8%A8%98/) 頁面為準。
 
-Firefox data-collection consent 仍將核心功能標示為 `required: ["none"]`；Google Drive 同步所需的 `authenticationInfo`、`websiteActivity`、`websiteContent` 宣告為 optional，並在使用者按下連線時才要求同意。
+## 開發與測試
 
-## 開發與封裝
+使用原生 JavaScript、HTML、CSS 和 Manifest V3，無需編譯。開啟 `about:debugging#/runtime/this-firefox`，選擇「載入暫時附加元件」，再選取專案根目錄的 `manifest.json`。建議使用獨立的 Firefox 測試設定檔。
 
-專案使用原生 HTML / CSS / JavaScript，沒有 bundler、minifier、remote code 或第三方 JavaScript library。AMO 上傳包中的 JavaScript 即為 source package 內的 JavaScript，不需要 build step。
+```sh
+node tests/audit-regression.cjs
+python tests/browser-regression.py --browser firefox
+```
 
-## 作者
+瀏覽器測試需先安裝 Python Playwright 與對應的 Firefox。實際 XPI 測試另需 Selenium、Firefox 和 geckodriver。
 
-貳緹 (erttyouo)  
-Support: Eric208311@gmail.com  
-GitHub: https://github.com/ErttyOuO
+[專案結構](PROJECT_STRUCTURE.md) · [封裝方式](SOURCE_PACKAGE_NOTES.md) · [測試結果](VALIDATION_REPORT.md) · [發行紀錄](RELEASE_NOTES.md)
 
-## License
+---
 
-Mozilla Public License 2.0 (MPL-2.0). See [LICENSE](LICENSE).
-
-## v1.1.7
-
-- YouTube action-bar marker injection 增加多層 DOM fallback 與 SPA / player 更新後重掛檢查。
-- Popup 可直接對目前支援的 YouTube/Twitch 播放頁新增標記。
-- 插件全螢幕 UI 隔離鍵盤與 pointer 事件，避免 YouTube 快捷鍵穿透。
-
-## v1.4.3 功能紀錄
-
-- Popup 使用縮圖清單與可收合的平台／頻道篩選，記住上次的篩選選擇。
-- 第二列工具列整合雲端、篩選、新增、匯出與批次選取；平常隱藏影片勾選框。
-- 設定提供 TXT 匯入、縮圖儲存／顯示選項及可展開的垃圾桶。
-- 標記可直接 −5 秒／+5 秒調整；影片標題與縮圖可展開標記。
-- 刪除後顯示三秒復原提示，垃圾桶保留 30 天，提供永久清除。
-- YouTube 一般模式標記按鈕提供深／淺色外觀。
-
-本資料夾程式內容已與主專案 v1.5.0 同步，保留 GitHub 安裝連結與專屬說明。
+由 [貳緹（erttyouo）](https://github.com/ErttyOuO) 開發　·　[回報問題](https://github.com/ErttyOuO/video-timeline-marker-firefox/issues)　·　[聯絡作者](mailto:Eric208311@gmail.com)　·　[MPL-2.0](LICENSE)

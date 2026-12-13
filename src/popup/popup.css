@@ -374,3 +374,16 @@ header { flex-wrap: wrap; }
 .header-actions > button:not(.sync-toolbar-button), .header-actions .batch-toolbar button { opacity:.82; font-weight:500; border-color:color-mix(in srgb, CanvasText 18%, transparent); background:color-mix(in srgb, Canvas 94%, CanvasText 6%); }
 .header-actions > button:not(.sync-toolbar-button):hover, .header-actions .batch-toolbar button:hover { opacity:.96; }
 #add-marker-current:not(:disabled) { border-color:color-mix(in srgb, CanvasText 22%, transparent); box-shadow:none; }
+
+/* Keep controls reachable in narrow Firefox panels. */
+button:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+@media (max-width: 440px) {
+  html, body { min-width: 0; }
+  /* Keep a definite preferred width while Firefox measures the toolbar popup. */
+  html, body { max-width: 100%; }
+  .header-actions { justify-content: flex-start; gap: 5px; }
+  .sync-summary, .sync-error, .sync-help { overflow-wrap: anywhere; }
+  .sync-error:not(:empty) { padding: 8px; border-left: 3px solid currentColor; font-size: 13px; }
+  .sync-header { flex-wrap: wrap; }
+  .group-thumb-column .group-thumbnail { width: 64px; height: 48px; }
+}

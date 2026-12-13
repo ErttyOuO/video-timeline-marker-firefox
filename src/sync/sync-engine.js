@@ -264,6 +264,35 @@
     return localPayload >= cloudPayload ? localEvent : cloudEvent;
   }
 
+  // Optional clocks on live records only. A legacy writer that changed the
+  // record version without refreshing the clocks gets whole-record semantics.
+  function fieldTimes(event) {
+    const times = event.marker.fieldTimes;
+    if (times?.version === event.version && ["note", "position"].every(key =>
+      times[key] && validIso(times[key], null) === times[key] && compareIso(times[key], event.version) <= 0)) return times;
+    return { note: event.version, position: event.version };
+  }
+
+  function mergeLiveFields(a, b, winner) {
+    const left = fieldTimes(a), right = fieldTimes(b);
+    const marker = { ...winner.marker };
+    const times = { version: winner.version };
+    for (const [key, fields] of Object.entries({
+      note: ["note"],
+      position: ["positionSeconds", "timeline", "vodResolution"]
+    })) {
+      const order = compareIso(left[key], right[key]);
+      const source = order > 0 ? a : order < 0 ? b : winner;
+      times[key] = order > 0 ? left[key] : right[key];
+      for (const field of fields) {
+        if (Object.hasOwn(source.marker, field)) marker[field] = source.marker[field];
+        else delete marker[field];
+      }
+    }
+    marker.fieldTimes = times;
+    return marker;
+  }
+
   function mergeStates(local, cloud) {
     const localMap = localEvents(local);
     const cloudMap = cloudEvents(cloud);
@@ -300,7 +329,9 @@
         tombstones[id] = chosen.version;
         meta.entries[id] = { updatedAt: null, deletedAt: chosen.version, ...(purges[id] ? { purgedAt: purges[id] } : {}) };
       } else {
-        markers.push(chosen.marker);
+        const mergeFields = localEvent && cloudEvent && !localEvent.deleted && !cloudEvent.deleted &&
+          (localEvent.marker.fieldTimes || cloudEvent.marker.fieldTimes);
+        markers.push(mergeFields ? mergeLiveFields(localEvent, cloudEvent, chosen) : chosen.marker);
         versions[id] = chosen.version;
         meta.entries[id] = { updatedAt: chosen.version, deletedAt: null };
       }
@@ -368,11 +399,13 @@
     const metaChanged = canonicalString(currentLocal.rawMeta) !== canonicalString(merged.meta);
     const live = new Set(merged.markers.map(m => m.id));
     const permanent = merged.cloudCore.purges || {};
-    const trash = currentLocal.trash.filter(m => !live.has(m.id) && !permanent[m.id] && Date.parse(m.deletedAt) > Date.now() - TRASH_TTL);
+    const trashCutoff = Date.now() - TRASH_TTL;
+    const trash = currentLocal.trash.filter(m => !live.has(m.id) && !permanent[m.id] && Date.parse(m.deletedAt) > trashCutoff);
     const retained = new Set(trash.map(m => m.id));
     for (const marker of currentLocal.markers) {
       if (!live.has(marker.id) && !permanent[marker.id] && !retained.has(marker.id)) {
-        trash.push({ ...marker, deletedAt: merged.meta.entries[marker.id]?.deletedAt || nowIso() });
+        const deletedAt = merged.meta.entries[marker.id]?.deletedAt || nowIso();
+        if (Date.parse(deletedAt) > trashCutoff) trash.push({ ...marker, deletedAt });
       }
     }
     if (!markersChanged && !metaChanged && canonicalString(trash) === canonicalString(currentLocal.trash)) return false;
@@ -497,7 +530,16 @@
       let changed = false;
       for (const [id, marker] of next) {
         if (!old.has(id) || canonicalString(old.get(id)) !== canonicalString(marker)) {
-          meta.entries[id] = { updatedAt: nextVersionIso(meta.entries[id]), deletedAt: null };
+          const previous = old.get(id);
+          const version = nextVersionIso(meta.entries[id]);
+          if (previous) {
+            const prior = fieldTimes({ marker: previous, version: meta.entries[id].updatedAt });
+            const moved = ["positionSeconds", "timeline", "vodResolution"].some(key =>
+              canonicalString(previous[key]) !== canonicalString(marker[key]));
+            marker.fieldTimes = { version, note: previous.note !== marker.note ? version : prior.note,
+              position: moved ? version : prior.position };
+          }
+          meta.entries[id] = { updatedAt: version, deletedAt: null };
           changed = true;
         }
       }
