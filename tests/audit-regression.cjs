@@ -216,6 +216,39 @@ test("B22","native login cancellation never launches fallback tab",async()=>{
   f.load("src/sync/google-auth.js");await assert.rejects(f.ctx.__VTM_SYNC__.auth.connect(),/User cancelled/);
   assert.equal(tabs,0);assert.equal(tokens,0);
 });
+test("Issue #1","Firefox TXT filename safety, original metadata and bounded fallback",async()=>{
+  const title="〖 歌回 〗挑戰只唱三個字的歌！ ║ 瑟思安Cesium\u200b";
+  const f=fixture({[KEY]:[marker("issue1",{title})]});
+  f.load("src/core/media-identity.js");f.load("src/background/background.js");
+  const save=()=>f.browser.runtime.sendMessage({type:"VTM_EXPORT"});
+  await save();
+  assert.equal(f.calls.at(-1).filename,title.slice(0,-1)+" 2025-01-01.txt");
+  assert.ok((await f.blobs[0].text()).includes(title));
+  const clean=f.run("sanitizeFilename");
+  assert.equal(clean("中文 日本語 한글 🎵👩‍💻\u202E\uFEFF"),"中文 日本語 한글 🎵👩💻");
+  assert.equal(clean("CON.log"),"_CON.log");
+  assert.equal(clean("a/b:c?*"),"a_b_c__");
+  assert.ok(clean("\u200B...").length);
+  for(const t of ["🎵".repeat(150),"歌".repeat(120),"a".repeat(119)+"🚀"]){
+    assert.ok(Buffer.byteLength(clean(t))<=220);
+    assert.doesNotMatch(clean(t),/\p{Cs}/u);
+  }
+  const attempts=[];
+  f.browser.downloads.download=async options=>{
+    attempts.push(options);
+    if(attempts.length===1)throw Error("filename must not contain illegal characters");
+    return 7;
+  };
+  await save();
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[1].filename,"VTM-2025-01-01.txt");
+  assert.equal(attempts[1].url,attempts[0].url);
+  assert.equal(attempts[1].saveAs,true);
+  let count=0;
+  f.browser.downloads.download=async()=>{count++;throw Error("filename must not contain illegal characters");};
+  await assert.rejects(save(),/illegal/);
+  assert.equal(count,2);
+});
 test("B08 B09 B10 B21 B23","versioned TXT roundtrip, case, sessions, dates and download cancellation",async()=>{
   const note="first line\n[01:23]\n01:24\nAccuracy: exact\nNote: reserved\nTimestamp URL: https://example.com\nMarker time\n──────────\n\n中文 🚀 \"quote\" \\\\ \r\nlast line\n";
   const f=fixture({[KEY]:[marker("A",{note})]});

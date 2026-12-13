@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.3 - 2026-12-13
+
+- Fix #1. Remove invisible format controls from TXT filenames, limit filename length and retry once with a safe name only on explicit filename rejection. Preserve original titles inside TXT.
+
 ## 1.5.2 - 2026-12-13
 
 - Keep the Firefox toolbar popup at its preferred 440 px width during initial layout while allowing narrower panels to shrink.

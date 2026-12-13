@@ -1,10 +1,10 @@
-# AMO Metadata — v1.5.2
+# AMO Metadata — v1.5.3
 
 | Field | Value |
 |---|---|
 | English name | Video Timeline Marker for YouTube & Twitch |
 | Traditional Chinese name | YouTube / Twitch 時間標記 |
-| Version | 1.5.2 |
+| Version | 1.5.3 |
 | Developer | 貳緹 (erttyouo) |
 | Support Email | Eric208311@gmail.com |
 | Support Website | https://github.com/ErttyOuO |

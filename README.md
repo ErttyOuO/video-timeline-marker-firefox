@@ -7,7 +7,7 @@
     <a href="https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%E6%99%82%E9%96%93%E6%A8%99%E8%A8%98/"><img alt="在 Firefox Add-ons 安裝" src="https://img.shields.io/badge/Firefox_Add--ons-安裝擴充套件-6D40C7?style=for-the-badge&amp;logo=firefoxbrowser&amp;logoColor=white"></a>
   </p>
   <p>
-    <a href="CHANGELOG.md"><img alt="原始碼 v1.5.2" src="https://img.shields.io/badge/source-v1.5.2-7057d9"></a>
+    <a href="CHANGELOG.md"><img alt="原始碼 v1.5.3" src="https://img.shields.io/badge/source-v1.5.3-7057d9"></a>
     <img alt="Firefox 140 以上" src="https://img.shields.io/badge/Firefox-140%2B-e66000">
     <a href="LICENSE"><img alt="MPL 2.0" src="https://img.shields.io/badge/license-MPL_2.0-24866a"></a>
   </p>
@@ -72,6 +72,7 @@
 
 | 原始碼版本 | 變更 |
 | --- | --- |
+| **1.5.3** · 2026-12-13 | 修正 [#1](https://github.com/ErttyOuO/video-timeline-marker-firefox/issues/1) 影片標題含零寬空格時 TXT 匯出失敗，檔案內保留原標題。 |
 | **1.5.2** · 2026-12-13 | 修正首次開啟面板時右側留白、捲動後才縮回的問題。桌面預設寬度為 440 px，窄視窗會配合可用空間。 |
 | **1.5.1** · 2026-12-12 | 分別合併備註與時間變更，改善離線刪除和窄面板排版。 |
 | **1.5.0** · 2026-12-06 | 改善多分頁寫入、直播場次辨識與全螢幕操作，TXT 支援多行備註。 |

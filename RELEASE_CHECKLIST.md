@@ -1,8 +1,8 @@
-# Firefox AMO Release Checklist — v1.5.2
+# Firefox AMO Release Checklist — v1.5.3
 
 ## 已完成於本 Release Kit
 
-- [x] Version: `1.5.2`
+- [x] Version: `1.5.3`
 - [x] Extension ID: `video-timeline-marker@erttyouo`
 - [x] Firefox minimum version: `140.0`
 - [x] `data_collection_permissions.required = ["none"]` + optional Google Drive sync categories declared
@@ -24,7 +24,7 @@
 
 - [ ] 登入 Firefox Add-ons Developer Hub。
 - [ ] 在既有擴充功能頁面選擇上傳新版本。
-- [ ] 上傳 `video-timeline-marker-firefox-v1.5.2.xpi`。
+- [ ] 上傳 `video-timeline-marker-firefox-v1.5.3.xpi`。
 - [ ] 讓 AMO Validator 跑完；若出現 warning，先確認再繼續。
 - [ ] Name：使用 AMO_LISTING_ZH-TW / EN 中的正式名稱。
 - [ ] Summary：貼對應語言的 Summary。

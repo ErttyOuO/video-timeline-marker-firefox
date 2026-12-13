@@ -1,4 +1,4 @@
-# AMO Reviewer Notes — Version 1.5.2
+# AMO Reviewer Notes — Version 1.5.3
 
 ## Overview
 

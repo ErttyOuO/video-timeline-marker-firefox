@@ -1,5 +1,11 @@
 # Release notes
 
+## v1.5.3 (2026-12-13)
+
+修正影片或直播標題含零寬空格等隱藏字元時，Firefox 拒絕匯出時間標記的問題。TXT 內仍保留完整標題。
+
+Fixed Firefox timestamp export for titles containing zero-width spaces and other invisible formatting characters. The original title stays intact inside the TXT file.
+
 ## v1.5.2 (2026-12-13)
 
 修正 Firefox 工具列面板開啟時偶爾過寬、右側留白的問題。面板在桌面預設為 440 px，窄視窗仍可自動縮小。這次更新沿用原有標記與權限。

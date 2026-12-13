@@ -1,6 +1,6 @@
 # Source Package Notes
 
-Version: 1.5.2
+Version: 1.5.3
 
 This source archive contains the human-readable source used to create the AMO upload package.
 

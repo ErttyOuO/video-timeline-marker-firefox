@@ -2,12 +2,25 @@ const STORAGE_KEY = "vtm_markers_v1";
 const t = (key, substitutions) => browser.i18n.getMessage(key, substitutions) || key;
 
 function sanitizeFilename(value) {
-  return (value || t("unnamedVideo"))
+  // Firefox rejects Unicode format controls (including U+200B) in download
+  // names. Keep the original title untouched in the TXT metadata.
+  const cleaned = String(value || "")
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}]/gu, "")
     .replace(/[\\/:*?"<>|]/g, "_")
-    .replace(/[\u0000-\u001F]/g, "")
-    .replace(/[. ]+$/g, "")
+    .replace(/\s+/gu, " ")
     .trim()
-    .slice(0, 120) || t("unnamedVideo");
+    .replace(/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?= *(?:\.|$))/i, "_$&");
+
+  // Leave space for the date, extension and a duplicate-file suffix.
+  const encoder = new TextEncoder();
+  let name = "";
+  let bytes = 0;
+  for (const char of cleaned) {
+    bytes += encoder.encode(char).length;
+    if (bytes > 220 || name.length + char.length > 120) break;
+    name += char;
+  }
+  return name.replace(/[. ]+$/g, "") || t("unnamedVideo");
 }
 
 function formatClock(value) {
@@ -130,7 +143,16 @@ async function exportMarkers(markerIds) {
       try { android = (await browser.runtime.getPlatformInfo()).os === "android"; } catch {}
       // Select supported options before requesting a download. Never retry a
       // canceled native save dialog as a new, unprompted download.
-      await browser.downloads.download(android ? { url, filename } : { url, filename, saveAs: true, conflictAction: "uniquify" });
+      const download = name => browser.downloads.download(android
+        ? { url, filename: name }
+        : { url, filename: name, saveAs: true, conflictAction: "uniquify" });
+      try {
+        await download(filename);
+      } catch (error) {
+        // Retry only Firefox's explicit pre-download filename validation error.
+        if (!/filename must not contain illegal characters/i.test(String(error?.message || error))) throw error;
+        await download(/^\d{4}-\d{2}-\d{2}$/.test(date) ? "VTM-" + date + ".txt" : "VTM.txt");
+      }
     } finally {
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     }

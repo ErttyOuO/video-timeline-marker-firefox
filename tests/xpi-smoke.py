@@ -4,6 +4,7 @@ Requires selenium, Firefox and geckodriver already installed. Never signs in or
 uses the user's normal Firefox profile. Run: python tests/xpi-smoke.py
 """
 import argparse
+import tempfile
 import time
 import json
 import os
@@ -15,14 +16,18 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.2.xpi"))
+parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.3.xpi"))
 parser.add_argument("--driver", default="")
 parser.add_argument("--firefox", default="")
 args = parser.parse_args()
 xpi = Path(args.xpi).resolve(strict=True)
 uuid = "a7be1200-18fa-4481-9529-76a05b5ae038"
 addon_id = "video-timeline-marker@erttyouo"
+download_dir = tempfile.TemporaryDirectory(prefix="vtm-export-")
 options = Options()
+options.set_preference("browser.download.folderList", 2)
+options.set_preference("browser.download.dir", download_dir.name)
+options.set_preference("browser.download.useDownloadDir", True)
 options.add_argument("-headless")
 options.set_preference("extensions.webextensions.uuids", json.dumps({addon_id: uuid}))
 options.set_preference("browser.startup.homepage", "about:blank")
@@ -63,7 +68,7 @@ try:
     assert installed == addon_id, installed
     open_extension_page("src/popup/popup.html")
     WebDriverWait(driver, 15).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && !!browser.runtime?.getManifest"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.2"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.3"
     result = driver.execute_async_script("""
       const done = arguments[arguments.length - 1];
       (async () => {
@@ -91,9 +96,30 @@ try:
     assert next(m for m in result["markers"] if m["id"]=="smoke-B")["note"] == "test\nsecond line", result
     assert result["trash"] == [] and result["enabled"] is False, result
     print("PASS actual XPI installation, extension popup, real runtime messages/storage, concurrent add and +5, trash/restore; sync disabled")
+    title = "〖 歌回 〗挑戰只唱三個字的歌！ ║ 瑟思安Cesium\u200b"
+    exported = driver.execute_async_script("""
+      const [title, marker, done] = arguments;
+      (async () => {
+        const bg = await browser.runtime.getBackgroundPage();
+        const api = bg.browser.downloads;
+        const original = api.download;
+        // Suppress only the native dialog. Firefox still validates and writes the file.
+        api.download = opts => original.call(api, {...opts, saveAs:false});
+        try {
+          await browser.storage.local.set({vtm_markers_v1:[{...marker,title,publishedAt:"2026-12-13"}]});
+          return await browser.runtime.sendMessage({type:'VTM_EXPORT'});
+        } finally { api.download = original; }
+      })().then(done,e=>done({error:String(e)}));
+    """, title, result["markers"][0])
+    assert exported == {"count":1,"files":1}, exported
+    txt = Path(download_dir.name) / (title[:-1] + " 2026-12-13.txt")
+    WebDriverWait(driver, 10).until(lambda d: txt.exists() and txt.stat().st_size > 0)
+    assert title in txt.read_text(encoding="utf-8-sig")
+    assert len(list(txt.parent.glob("*.txt"))) == 1
+    print("PASS Issue #1 real Firefox TXT download, exact filename and original title")
     open_extension_page("src/import/import.html")
     WebDriverWait(driver, 10).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && document.readyState === 'complete'"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.2"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.3"
     print("PASS actual XPI import page loads in disposable Firefox", driver.capabilities.get("browserVersion"))
     # A tab cannot exercise Firefox's intrinsic toolbar popup sizing.
     driver.execute_async_script("""
@@ -120,3 +146,4 @@ try:
     print("PASS toolbar popup stays at 440px across five openings")
 finally:
     driver.quit()
+    download_dir.cleanup()
