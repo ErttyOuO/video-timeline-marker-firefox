@@ -16,7 +16,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
-parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.3.xpi"))
+parser.add_argument("--xpi", default=str(ROOT / "xpi/video-timeline-marker-firefox-v1.5.5.xpi"))
 parser.add_argument("--driver", default="")
 parser.add_argument("--firefox", default="")
 args = parser.parse_args()
@@ -52,6 +52,8 @@ def open_extension_page(relative):
     # Navigate the disposable profile's tab from its browser chrome instead.
     url = "moz-extension://" + uuid + "/" + relative
     driver.set_context("chrome")
+    WebDriverWait(driver, 10).until(lambda d: d.execute_script(
+        "return !!gBrowser.selectedBrowser.frameLoader?.remoteTab"))
     driver.execute_script("""
       const uri = arguments[0];
       gBrowser.selectedBrowser.loadURI(Services.io.newURI(uri), {
@@ -68,7 +70,7 @@ try:
     assert installed == addon_id, installed
     open_extension_page("src/popup/popup.html")
     WebDriverWait(driver, 15).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && !!browser.runtime?.getManifest"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.3"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.5"
     result = driver.execute_async_script("""
       const done = arguments[arguments.length - 1];
       (async () => {
@@ -117,9 +119,24 @@ try:
     assert title in txt.read_text(encoding="utf-8-sig")
     assert len(list(txt.parent.glob("*.txt"))) == 1
     print("PASS Issue #1 real Firefox TXT download, exact filename and original title")
+    replay = driver.execute_async_script("""
+      const done=arguments[0];
+      (async()=>{
+        const op=(op, payload)=>browser.runtime.sendMessage({type:"VTM_MARKER_MUTATE",op,...payload});
+        const live={platform:"twitch",mediaType:"live",mediaId:"fixture",liveStartedAt:"2026-12-13T04:00:00Z",
+          capturedAt:"2026-12-13T05:58:28Z",canonicalUrl:"https://www.twitch.tv/fixture",note:"keep"};
+        await op("add",{marker:{...live,id:"live-a",positionSeconds:7108}});
+        await op("add",{marker:{...live,id:"live-b",positionSeconds:25}});
+        await op("bindVod",{id:"live-a",vodId:"123456"});
+        const {vtm_markers_v1:rows}=await browser.storage.local.get("vtm_markers_v1");
+        return rows.filter(m=>m.mediaType==="live").map(m=>[markerUrl(m),m.note]);
+      })().then(done,e=>done(String(e)));
+    """)
+    assert sorted(replay)==sorted([["https://www.twitch.tv/videos/123456?t="+t,"keep"] for t in ("1h58m28s","25s")]), replay
+    print("PASS Twitch paired session, stored notes and exact timestamp links")
     open_extension_page("src/import/import.html")
     WebDriverWait(driver, 10).until(lambda d: d.execute_script("return typeof browser !== 'undefined' && document.readyState === 'complete'"))
-    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.3"
+    assert driver.execute_script("return browser.runtime.getManifest().version") == "1.5.5"
     print("PASS actual XPI import page loads in disposable Firefox", driver.capabilities.get("browserVersion"))
     # A tab cannot exercise Firefox's intrinsic toolbar popup sizing.
     driver.execute_async_script("""

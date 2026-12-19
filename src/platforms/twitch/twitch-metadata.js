@@ -42,5 +42,28 @@
     };
   }
 
-  twitch.metadata = { read };
+  function vodInfo() {
+    const id = twitch.detector.getVodId();
+    if (!id) return null;
+    const media = globalThis.__VTM_MEDIA__;
+    for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+      let root;
+      try { root = JSON.parse(script.textContent); } catch { continue; }
+      for (const item of [].concat(root?.["@graph"] || root)) {
+        if (item?.["@type"] !== "VideoObject" || media.vodId(item.url || item["@id"]) !== id) continue;
+        const author = [].concat(item.author || [])[0];
+        const login = String(author?.url || "").match(/^https:\/\/(?:www\.|m\.)?twitch\.tv\/(\w+)\/?$/i)?.[1];
+        const start = item.publication?.startDate || item.uploadDate;
+        if (login && typeof start === "string" && start.includes("T")) return { id, channel: login.toLowerCase(), start };
+      }
+    }
+    if (media.vodId(document.querySelector('link[rel="canonical"]')?.href) !== id) return null;
+    const link = document.querySelector('a[data-a-target="channel-name"], a[data-a-target="video-owner-link"], [data-a-target="streamer-name"] a');
+    const login = link?.pathname?.match(/^\/(\w+)\/?$/)?.[1];
+    const start = document.querySelector('meta[property="video:release_date"], meta[itemprop="uploadDate"]')?.content
+      || document.querySelector('[data-a-target="video-info"] time[datetime], time[data-a-target="video-date"]')?.dateTime;
+    return login && start?.includes("T") ? { id, channel: login.toLowerCase(), start } : null;
+  }
+
+  twitch.metadata = { read, vodInfo };
 })();

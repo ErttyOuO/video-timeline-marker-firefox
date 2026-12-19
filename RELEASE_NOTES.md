@@ -1,5 +1,19 @@
 # Release notes
 
+## v1.5.5 (2026-12-19)
+
+新增 Twitch 直播、回放或 YouTube 直播標記時，會保留同一組標記中第一張成功擷取的播放器畫面。黑畫面會略過，下次標記時再試。舊直播無法回溯擷取，缺圖時會顯示頻道首字與類型。一般 YouTube 影片沿用公開封面。
+
+縮圖設定預設開啟。播放器畫面只存於本機，最多保留 100 組，不隨 Google Drive 或 TXT 傳輸。刪除標記後快取可能仍保留，可在設定中清除縮圖或關閉儲存。關閉顯示只會隱藏縮圖。
+
+When you mark a Twitch stream, Twitch replay or YouTube livestream, the first usable video frame becomes its local thumbnail. Older sessions without images show a channel initial and media type. Thumbnail saving is on by default. Up to 100 player frames are cached locally and excluded from Drive sync and TXT exports. Cached images may remain after marker deletion. Use Settings to clear thumbnails or stop saving them. Hiding thumbnails only changes the display.
+
+## v1.5.4 (2026-12-13)
+
+Twitch 直播標記可綁定完整回放。選擇已開啟的 VOD 或貼上網址，即可用原標記時間回看。
+
+Link Twitch live markers to a replay using an open VOD tab or a pasted link. Reopen the saved timestamp directly.
+
 ## v1.5.3 (2026-12-13)
 
 修正影片或直播標題含零寬空格等隱藏字元時，Firefox 拒絕匯出時間標記的問題。TXT 內仍保留完整標題。

@@ -1256,7 +1256,23 @@
 
     const openButton = item.querySelector('[data-action="open"]');
     if (openButton) {
-      openButton.addEventListener("click", () => {
+      openButton.addEventListener("click", async () => {
+        const media = globalThis.__VTM_MEDIA__;
+        if (media.twitchLive(marker)) {
+          const latest = (await ns.core.store.getAll()).find(m => m.id === marker.id);
+          if (!latest) return;
+          let linked = latest;
+          if (!media.vodId(latest.vodResolution?.vodId)) {
+            const answer = window.prompt(t("vodHint"), "");
+            if (answer === null) return;
+            const id = media.vodId(answer);
+            if (!id) return window.alert(t("vodInvalid"));
+            linked = await browser.runtime.sendMessage({ type: "VTM_MARKER_MUTATE", op: "bindVod", id: marker.id, vodId: id });
+            await renderCurrentList();
+          }
+          if (linked?.vodResolution?.vodId) window.open(markerUrl(linked), "_blank", "noopener");
+          return;
+        }
         const url = markerUrl(marker);
         if (url) window.open(url, "_blank", "noopener");
       });

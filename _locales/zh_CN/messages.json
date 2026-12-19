@@ -1,4 +1,22 @@
 {
+  "bindVod": {
+    "message": "绑定／更换 VOD"
+  },
+  "vodHint": {
+    "message": "请确认是同一场直播。粘贴 Twitch 回放网址或视频 ID。可识别场次时会应用到同场标记，保留各自的时间。"
+  },
+  "vodTabs": {
+    "message": "选择已打开的回放标签页"
+  },
+  "vodArchives": {
+    "message": "前往频道查找直播回放"
+  },
+  "vodSaveOpen": {
+    "message": "绑定并打开"
+  },
+  "vodInvalid": {
+    "message": "请输入 Twitch /videos/ 网址或数字 ID。"
+  },
   "extensionName": {
     "message": "YouTube / Twitch 时间标记"
   },
@@ -619,16 +637,16 @@
     "message": "设置"
   },
   "thumbnailSave": {
-    "message": "保存缩略图网址引用"
+    "message": "保存缩略图网址与本地画面"
   },
   "thumbnailShow": {
     "message": "在弹窗中显示缩略图"
   },
   "thumbnailClear": {
-    "message": "清除保存的缩略图网址引用"
+    "message": "清除已保存的缩略图网址与画面"
   },
   "thumbnailCleared": {
-    "message": "已清除保存的网址引用"
+    "message": "已清除缩略图数据"
   },
   "trashTitle": {
     "message": "回收站"
@@ -690,7 +708,7 @@
     "message": "GitHub 项目"
   },
   "thumbnailAttribution": {
-    "message": "界面参考 YouTube 原生按钮；缩略图使用 YouTube 公开中等画质网址。"
+    "message": "YouTube 封面来自 i.ytimg.com。Twitch 与直播标记的画面仅保存在本地。"
   },
   "operationFailed": {
     "message": "操作失败：$ERROR$",

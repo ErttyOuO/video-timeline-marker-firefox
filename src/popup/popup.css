@@ -375,6 +375,14 @@ header { flex-wrap: wrap; }
 .header-actions > button:not(.sync-toolbar-button):hover, .header-actions .batch-toolbar button:hover { opacity:.96; }
 #add-marker-current:not(:disabled) { border-color:color-mix(in srgb, CanvasText 22%, transparent); box-shadow:none; }
 
+.vod-picker { width: min(340px, calc(100vw - 42px)); box-sizing: border-box; border: 1px solid GrayText; border-radius: 14px; background: Canvas; color: CanvasText; overflow-wrap: anywhere; }
+.vod-picker[open] { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.vod-picker::backdrop { background: rgb(0 0 0 / .5); }
+.vod-picker input, .vod-picker select { width: 100%; box-sizing: border-box; padding: 7px; min-width: 0; }
+.vod-picker div:last-child { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.vod-picker div:last-child button:last-child { background: #6441a5; color: white; }
+.vod-picker [role="alert"]:empty { display: none; }
+
 /* Keep controls reachable in narrow Firefox panels. */
 button:focus-visible, select:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
 @media (max-width: 440px) {
@@ -385,5 +393,19 @@ button:focus-visible, select:focus-visible { outline: 2px solid Highlight; outli
   .sync-summary, .sync-error, .sync-help { overflow-wrap: anywhere; }
   .sync-error:not(:empty) { padding: 8px; border-left: 3px solid currentColor; font-size: 13px; }
   .sync-header { flex-wrap: wrap; }
-  .group-thumb-column .group-thumbnail { width: 64px; height: 48px; }
 }
+@media (max-width: 360px) {
+  .group-header { grid-template-columns:64px minmax(0,1fr) 28px; }
+  .group-thumb-column { min-height:48px; height:48px; }
+  .group-thumb-column .group-thumbnail { width:64px; height:48px; }
+}
+
+.group-thumb-column .thumb-placeholder {
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  background:linear-gradient(135deg,#6541b8,#312354); color:white;
+  font:700 24px/1.2 system-ui; gap:3px;
+}
+[data-platform="youtube"] .thumb-placeholder { background:linear-gradient(135deg,#bc3446,#552036); }
+.thumb-placeholder small { font:600 9px/1.2 system-ui; letter-spacing:.08em; }
+.group-thumb-column img.group-thumbnail { position:absolute; inset:0; }
+.group-thumb-column .group-toggle { z-index:1; }

@@ -75,6 +75,7 @@
 
 
   browser.runtime.onMessage.addListener((message) => {
+    if (message?.type === "VTM_VOD_INFO") return Promise.resolve(twitch.metadata.vodInfo());
     if (message?.type === "VTM_GET_CAPTURE_STATE") {
       return Promise.resolve({
         ok: true,

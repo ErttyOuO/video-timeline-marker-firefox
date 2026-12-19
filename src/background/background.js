@@ -117,6 +117,7 @@ async function exportMarkers(markerIds) {
       return new Date(marker?.capturedAt || 0) > new Date(latest?.capturedAt || 0) ? marker : latest;
     }, null) || group[0];
     const date = toDate(first.publishedAt || first.liveStartedAt || first.capturedAt);
+    const vodId = globalThis.__VTM_MEDIA__.vodId(first.vodResolution?.vodId);
     const header = [
       "VTM-TXT: 2",
       `${t("txtTitle")}: ${first.title || t("unnamedVideo")}`,
@@ -126,6 +127,8 @@ async function exportMarkers(markerIds) {
       `${t("txtDate")}: ${date}`,
       `${t("txtOriginalUrl")}: ${first.canonicalUrl || first.originalUrl || ""}`,
       ...(first.platform === "twitch" && first.mediaType === "live" ? [
+        ...(vodId && group.every(m => String(m.vodResolution?.vodId) === vodId)
+          ? ["VTM-VOD: https://www.twitch.tv/videos/" + vodId] : []),
         "VTM-Live-Session: " + JSON.stringify(globalThis.__VTM_MEDIA__.sessionId(first, all)),
         "VTM-Live-Started-At: " + JSON.stringify(first.liveStartedAt || "")
       ] : []),

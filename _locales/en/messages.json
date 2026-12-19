@@ -1,4 +1,22 @@
 {
+  "bindVod": {
+    "message": "Link or change VOD"
+  },
+  "vodHint": {
+    "message": "Check that this is the same broadcast. Paste a Twitch video URL or ID. Markers from the same identifiable session keep their own timestamps."
+  },
+  "vodTabs": {
+    "message": "Choose an open VOD tab"
+  },
+  "vodArchives": {
+    "message": "Find past broadcasts on this channel"
+  },
+  "vodSaveOpen": {
+    "message": "Link and open"
+  },
+  "vodInvalid": {
+    "message": "Enter a Twitch /videos/ URL or numeric ID."
+  },
   "extensionName": {
     "message": "Video Timeline Marker for YouTube & Twitch"
   },
@@ -619,16 +637,16 @@
     "message": "Settings"
   },
   "thumbnailSave": {
-    "message": "Save thumbnail URL references"
+    "message": "Save thumbnail links and local video frames"
   },
   "thumbnailShow": {
     "message": "Show thumbnails in popup"
   },
   "thumbnailClear": {
-    "message": "Clear saved thumbnail URL references"
+    "message": "Clear saved links and frames"
   },
   "thumbnailCleared": {
-    "message": "Saved URL references cleared"
+    "message": "Thumbnail data cleared"
   },
   "trashTitle": {
     "message": "Trash"
@@ -690,7 +708,7 @@
     "message": "GitHub project"
   },
   "thumbnailAttribution": {
-    "message": "Interface inspired by YouTube controls; thumbnails use public YouTube medium-quality URLs."
+    "message": "YouTube covers load from i.ytimg.com. Twitch and live frames stay on this device."
   },
   "operationFailed": {
     "message": "Operation failed: $ERROR$",

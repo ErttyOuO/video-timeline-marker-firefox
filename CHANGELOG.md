@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.5.5 - 2026-12-19
+
+When you mark a Twitch stream, Twitch replay or YouTube livestream, the first usable video frame becomes its local thumbnail. Older sessions without images show a channel initial and media type.
+
+新增 Twitch 直播、回放或 YouTube 直播標記時，會保留同一組標記中第一張成功擷取的播放器畫面。黑畫面會略過，下次標記時再試。舊直播無法回溯擷取，缺圖時會顯示頻道首字與類型。一般 YouTube 影片沿用公開封面。
+
+## 1.5.4 - 2026-12-13
+
+- Link Twitch live timestamps to VODs. Match open tabs by channel and start time or choose a replay manually. Save the binding with session markers and preserve shared VOD IDs in TXT.
+
 ## 1.5.3 - 2026-12-13
 
 - Fix #1. Remove invisible format controls from TXT filenames, limit filename length and retry once with a safe name only on explicit filename rejection. Preserve original titles inside TXT.

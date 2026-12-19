@@ -73,12 +73,14 @@ async function getActiveSupportedMediaTab() {
 const CAPTURE_DEPENDENCY_FILES = {
   youtube: [
     "src/core/namespace.js",
+    "src/core/marker-store.js",
     "src/platforms/youtube/youtube-detector.js",
     "src/platforms/youtube/youtube-metadata.js",
     "src/platforms/youtube/youtube-timeline.js"
   ],
   twitch: [
     "src/core/namespace.js",
+    "src/core/marker-store.js",
     "src/platforms/twitch/twitch-detector.js",
     "src/platforms/twitch/twitch-metadata.js",
     "src/platforms/twitch/twitch-timeline.js"
@@ -147,7 +149,7 @@ async function captureMarkerFromCurrentTab() {
       : { status: "not_needed", vodId: null, vodUrl: null, resolvedPositionSeconds: null }
   };
 
-  return { ok: true, marker: await mutate("add", { marker }) };
+  return { ok: true, marker: await mutate("add", { marker, frame: result.frame }) };
 }
 
 function setSyncPanelOpen(open) {
@@ -726,7 +728,80 @@ function candidateTabPatterns(platform) {
   return [];
 }
 
-async function openMarkerSmart(marker) {
+async function chooseVod(marker) {
+  if (document.querySelector(".vod-picker")) return null;
+  const media = globalThis.__VTM_MEDIA__;
+  const dialog = document.createElement("dialog");
+  dialog.className = "vod-picker";
+  const add = (tag, text) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    dialog.append(el);
+    return el;
+  };
+  const current = media.vodId(marker.vodResolution?.vodId);
+  add("strong", t("bindVod") + " · " + media.channel(marker));
+  add("div", marker.title || "");
+  add("small", t("vodHint"));
+  const input = add("input", "");
+  input.placeholder = "https://www.twitch.tv/videos/…";
+  input.setAttribute("aria-label", t("bindVod"));
+  input.value = current || "";
+  const tabs = await browser.tabs.query({ url: candidateTabPatterns("twitch") }).catch(() => []);
+  const videos = tabs.filter(tab => media.vodId(tab.url));
+  if (videos.length) {
+    const select = add("select", "");
+    select.setAttribute("aria-label", t("vodTabs"));
+    select.add(new Option(t("vodTabs"), ""));
+    for (const tab of videos) {
+      const id = media.vodId(tab.url);
+      select.add(new Option((tab.title || "Twitch") + " · " + id, id));
+      if (tab.active && !input.value) select.value = input.value = id;
+    }
+    select.onchange = () => { input.value = select.value; };
+  }
+  const login = media.channel(marker);
+  if (/^\w+$/.test(login) && login !== "unknown") {
+    const search = add("button", t("vodArchives"));
+    search.onclick = () => handleOperation(() => browser.tabs.create({
+      url: "https://www.twitch.tv/" + login + "/videos?filter=archives&sort=time"
+    }));
+  }
+  const error = add("small", "");
+  error.setAttribute("role", "alert");
+  const actions = add("div", "");
+  const cancel = add("button", t("cancel"));
+  const save = add("button", t("vodSaveOpen"));
+  actions.append(cancel, save);
+  document.body.append(dialog);
+  return new Promise(resolve => {
+    dialog.onclose = () => { dialog.remove(); resolve(dialog.returnValue || null); };
+    cancel.onclick = () => dialog.close();
+    save.onclick = () => {
+      const id = media.vodId(input.value);
+      if (id) dialog.close(id);
+      else { error.textContent = t("vodInvalid"); input.focus(); }
+    };
+    input.onkeydown = e => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); save.click(); } };
+    dialog.showModal();
+    input.focus();
+  });
+}
+
+async function openMarkerSmart(marker, change = false) {
+  const media = globalThis.__VTM_MEDIA__;
+  if (media.twitchLive(marker)) {
+    marker = (await getAll()).find(m => m.id === marker.id);
+    if (!marker) return;
+    if (change || !media.vodId(marker.vodResolution?.vodId)) {
+      const found = change ? null : await media.discoverVod(marker);
+      const id = found || await chooseVod(marker);
+      if (!id) return;
+      marker = await mutate("bindVod", { id: marker.id, vodId: id, automatic: !!found });
+      await render();
+    }
+    if (!media.vodId(marker.vodResolution?.vodId)) return;
+  }
   const url = markerUrl(marker);
   if (!url) return;
   const platform = marker.platform === "twitch" ? "twitch" : marker.platform === "youtube" ? "youtube" : "unknown";
@@ -905,7 +980,11 @@ function setupThumbnailSettings() {
   toggle?.addEventListener("click",()=>{panel.hidden=!panel.hidden;toggle.setAttribute("aria-expanded",String(!panel.hidden));});
   document.getElementById("thumbnail-save")?.addEventListener("change",async e=>{thumbnailSettings.save=e.target.checked;await saveThumbnailSettings();});
   document.getElementById("thumbnail-show")?.addEventListener("change",async e=>{thumbnailSettings.show=e.target.checked;await saveThumbnailSettings();await render();});
-  document.getElementById("thumbnail-clear")?.addEventListener("click",async()=>{await browser.storage.local.remove("vtm_thumbnail_cache_v1");document.getElementById("thumbnail-status").textContent=t("thumbnailCleared");});
+  document.getElementById("thumbnail-clear")?.addEventListener("click",async () => {
+    await browser.storage.local.remove(["vtm_thumbnail_cache_v1", "vtm_local_frames_v1"]);
+    await render({ saveReferences: false });
+    document.getElementById("thumbnail-status").textContent = t("thumbnailCleared");
+  });
   document.getElementById("delete-undo")?.addEventListener("click",async()=>{if(lastDeletedTrash){await restoreTrashItems(lastDeletedTrash);document.getElementById("delete-toast").hidden=true;lastDeletedTrash=null;}});
   document.getElementById("trash-empty")?.addEventListener("click",async()=>{const items=await getTrash();if(items.length&&await confirmAction({title:t("purgeTrashTitle"),message:t("purgeTrashConfirm"),confirmLabel:t("purgeMarker")})) await purgeTrashItems(items);});
   document.getElementById("trash-toggle")?.addEventListener("click", async () => {
@@ -968,7 +1047,7 @@ async function adjustMarkerTime(id, delta) {
   await render();
 }
 
-async function render() {
+async function render({ saveReferences = true } = {}) {
   const generation = ++renderGeneration;
   await loadGroupCollapseState();
   const previouslySelected = new Set(selectedGroupKeys());
@@ -983,6 +1062,9 @@ async function render() {
   const cacheKey = "vtm_thumbnail_cache_v1";
   const cache = thumbnailSettings.save && thumbnailSettings.show
     ? { ...((await browser.storage.local.get(cacheKey))[cacheKey] || {}) } : {};
+  if (generation !== renderGeneration) return;
+  const frames = thumbnailSettings.show
+    ? (await browser.storage.local.get("vtm_local_frames_v1")).vtm_local_frames_v1 || {} : {};
   if (generation !== renderGeneration) return;
   let cacheChanged = false;
   refreshChannelFilter(allGroups);
@@ -1021,16 +1103,28 @@ async function render() {
     groupNode.querySelector(".group-badge").textContent = `${first.platform || ""} · ${mediaTypeLabel(first.mediaType)} · ${t("markerCount", [String(group.markers.length)])}`;
     groupNode.querySelector(".group-meta").textContent = first.creatorName || t("creatorFallback");
     if (thumbnailSettings.show) {
-      const url = thumbnailUrl(first);
+      const column = groupNode.querySelector(".group-thumb-column");
+      const placeholder = document.createElement("span");
+      placeholder.className = "group-thumbnail thumb-placeholder";
+      placeholder.setAttribute("aria-hidden", "true");
+      const name = (first.creatorName || first.title || "").trim().replace(/^@/, "");
+      placeholder.textContent = Array.from(name)[0]?.toUpperCase() || "▶";
+      const label = document.createElement("small");
+      label.textContent = first.mediaType === "live" ? "LIVE" : platform === "twitch" ? "Twitch" : platform === "youtube" ? "YouTube" : "VIDEO";
+      placeholder.appendChild(label);
+      column.appendChild(placeholder);
+      const url = frames[group.key] || thumbnailUrl(first);
       if (url) {
         const image = document.createElement("img");
         image.className = "group-thumbnail";
+        image.onload = () => placeholder.remove();
+        image.onerror = () => image.remove();
         image.src = url;
         image.alt = first.title || "";
         image.loading = "lazy";
         image.referrerPolicy = "no-referrer";
-        groupNode.querySelector(".group-thumb-column").appendChild(image);
-        if (thumbnailSettings.save && cache[group.key] !== url) { cache[group.key] = url; cacheChanged = true; }
+        column.appendChild(image);
+        if (saveReferences && !frames[group.key] && thumbnailSettings.save && cache[group.key] !== url) { cache[group.key] = url; cacheChanged = true; }
       }
     }
 
@@ -1043,12 +1137,25 @@ async function render() {
     groupDelete.addEventListener("click", () => { closeGroupMenus(); void handleOperation(() => deleteGroup(group)); });
     const menuToggle = groupNode.querySelector(".group-menu-toggle");
     const menu = groupNode.querySelector(".group-menu");
+    if (globalThis.__VTM_MEDIA__.twitchLive(first)) {
+      const bind = document.createElement("button");
+      bind.textContent = t("bindVod");
+      bind.onclick = () => { closeGroupMenus(); void handleOperation(() => openMarkerSmart(first, true)); };
+      menu.prepend(bind);
+      if (first.vodResolution?.vodId) groupNode.querySelector(".group-badge").textContent += " · VOD";
+    }
     menuToggle.setAttribute("aria-label", t("mediaMenu"));
     menuToggle.addEventListener("click", event => {
       event.stopPropagation();
       const open = menu.hidden;
       closeGroupMenus();
       menu.hidden = !open;
+      if (open) {
+        const bounds = list.getBoundingClientRect();
+        menu.style.top = menuToggle.getBoundingClientRect().top - bounds.top < menu.offsetHeight ? "0" : "auto";
+        menu.style.bottom = menu.style.top === "auto" ? "0" : "auto";
+        menu.scrollIntoView({ block: "nearest" });
+      }
       menuToggle.setAttribute("aria-expanded", String(open));
     });
 
@@ -1091,7 +1198,11 @@ async function render() {
       plusButton.textContent = t("plusFiveSeconds");
       deleteButton.textContent = t("delete");
 
-      openButton.addEventListener("click", () => openMarkerSmart(marker));
+      if (globalThis.__VTM_MEDIA__.twitchLive(marker)) {
+        openButton.textContent = marker.vodResolution?.vodId ? "VOD" : t("open");
+        openButton.title = marker.vodResolution?.vodId ? markerUrl(marker) : t("bindVod");
+      }
+      openButton.addEventListener("click", () => handleOperation(() => openMarkerSmart(marker)));
       editButton.addEventListener("click", () => handleOperation(() => editNote(marker.id)));
       minusButton.addEventListener("click", () => handleOperation(() => adjustMarkerTime(marker.id, -5)));
       plusButton.addEventListener("click", () => handleOperation(() => adjustMarkerTime(marker.id, 5)));

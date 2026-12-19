@@ -430,6 +430,20 @@
     return updated;
   }
 
+  // Keep frame bytes out of marker records, exports and Drive payloads.
+  async function cacheFrame(marker, frame) {
+    if (typeof frame !== "string" || frame.length > 24000 || !frame.startsWith("data:image/jpeg;base64,")) return;
+    const key = globalThis.__VTM_MEDIA__.key(marker);
+    const frames = "vtm_local_frames_v1";
+    const settings = "vtm_popup_thumbnail_settings_v1";
+    const data = await browser.storage.local.get([settings, frames]);
+    const cache = data[frames] || {};
+    if (data[settings]?.save === false || cache[key]) return;
+    const recent = Object.fromEntries(Object.entries(cache).slice(-99));
+    recent[key] = frame;
+    await browser.storage.local.set({ [frames]: recent });
+  }
+
   async function mutate(message) {
     const result = await withDataLock(async () => {
       const local = await readLocalState();
@@ -446,7 +460,25 @@
           const marker = message.marker;
           if (!marker?.id || old.has(marker.id) || meta.entries[marker.id]?.deletedAt) throw new Error("marker_id_conflict");
           output = globalThis.__VTM_MEDIA__?.assignSession(marker, markers) || marker;
+          const media = globalThis.__VTM_MEDIA__;
+          if (media.twitchLive(output) && !output.vodResolution?.vodId) {
+            const peers = media.livePeers(output, [...markers, output]);
+            const ids = new Set(peers.map(m => media.vodId(m.vodResolution?.vodId)).filter(Boolean));
+            if (ids.size === 1) output = media.bind(output, [...ids][0]);
+          }
           markers.push(output);
+          break;
+        }
+        case "bindVod": {
+          const media = globalThis.__VTM_MEDIA__;
+          const target = old.get(message.id);
+          const id = message.vodId === null ? null : media.vodId(message.vodId);
+          if (!media.twitchLive(target) || (!id && message.vodId !== null)) throw new Error("invalid_vod_binding");
+          const peers = media.livePeers(target, markers);
+          if (message.automatic && peers.some(m => m.vodResolution?.vodId)) return { output: target, changed: false };
+          const group = new Set(peers);
+          markers = markers.map(m => group.has(m) ? media.bind(m, id) : m);
+          output = markers.find(m => m.id === target.id);
           break;
         }
         case "update":
@@ -558,6 +590,10 @@
           canonicalString(pending) !== canonicalString(stored[PURGE_KEY] || {})) {
         await browser.storage.local.set(commit);
       }
+      if (message.op === "add" && message.frame) {
+        // The marker is committed even if thumbnail storage is full.
+        await cacheFrame(output, message.frame).catch(() => {});
+      }
       return { output, changed: changed || message.op === "purge" };
     });
     if (result.changed) {
@@ -583,6 +619,13 @@
       } catch (error) {
         result.output.error = serializeError(error);
       }
+    }
+    // Capture is already stored. Never hold the write lock waiting for a tab.
+    const media = globalThis.__VTM_MEDIA__;
+    if (message.op === "add" && media.twitchLive(result.output) && !result.output.vodResolution?.vodId) {
+      void media.discoverVod(result.output).then(id => id && mutate({
+        op: "bindVod", id: result.output.id, vodId: id, automatic: true
+      })).catch(() => {});
     }
     return result.output;
   }

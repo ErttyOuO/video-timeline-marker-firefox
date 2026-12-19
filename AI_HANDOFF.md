@@ -2,7 +2,7 @@
 
 ## Current version
 
-- Version: 1.5.3
+- Version: 1.5.5
 - Runtime version comes from manifest.json. See VALIDATION_REPORT.md for Firefox coverage.
 - Preserve the definite popup width with a percentage maximum on narrow panels. A percentage preferred width caused intermittent 800 px toolbar popups.
 - Preserve independent note and position timestamps when merging supported sync records.

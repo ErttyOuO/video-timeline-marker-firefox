@@ -166,6 +166,7 @@ def setup(context, url, html, data=None, locale="en"):
     page = context.new_page()
     page.set_default_timeout(5000)
     page.route("**/*", lambda route: route.fulfill(status=200,content_type="text/html",body=html) if route.request.is_navigation_request() and route.request.url==url else route.abort())
+    page.route("https://vtm.test/icons/icon-48.png", lambda route: route.fulfill(path=str(ROOT/"icons/icon-48.png")))
     page.goto(url, wait_until="load")
     messages=json.loads(source("_locales/"+locale+"/messages.json"))
     page.evaluate(MOCK, {"data":{KEY:[],CONFIG:{"enabled":False,"autoSync":True}, **(data or {})},"messages":messages,"language":locale.replace("_","-")})
@@ -392,7 +393,123 @@ def test_locales(context):
         finally:
             page.close()
 
+def test_vod_metadata(context):
+    page=setup(context,"https://www.twitch.tv/videos/123456",'<link rel="canonical" href="https://www.twitch.tv/videos/123456"><a data-a-target="channel-name" href="/KspKsp">KSP</a><meta property="video:release_date" content="2026-12-13T04:00:00Z">')
+    try:
+        scripts(page,["src/core/namespace.js","src/platforms/twitch/twitch-detector.js","src/platforms/twitch/twitch-metadata.js"])
+        assert page.evaluate("__VTM__.platform.twitch.metadata.vodInfo()")==dict(channel="kspksp",id="123456",start="2026-12-13T04:00:00Z")
+        page.evaluate("history.replaceState({},'', '/videos/888')")
+        assert page.evaluate("__VTM__.platform.twitch.metadata.vodInfo()") is None
+    finally:
+        page.close()
+
+def test_vod(context):
+    live=marker("T",platform="twitch",mediaType="live",mediaId="kspksp",pos=7108,
+                canonicalUrl="https://www.twitch.tv/kspksp",liveStartedAt="2026-12-13T04:00:00Z")
+    page=popup_setup(context,{KEY:[live]},"zh_TW")
+    try:
+        page.set_viewport_size({"width":320,"height":600})
+        page.evaluate("window.opened=[]; browser.tabs.create=async({url})=>opened.push(url); void 0")
+        if not page.locator(".item").first.is_visible(): page.locator(".group-toggle").first.click()
+        def click_open():
+            page.locator(".item").first.hover()
+            page.locator(".item .open").first.click(timeout=3000)
+        click_open()
+        page.locator(".vod-picker input").fill("https://example.org/videos/100")
+        page.locator(".vod-picker input").press("Enter")
+        assert page.locator(".vod-picker [role=alert]").inner_text()
+        assert page.evaluate("opened.length===0 && document.querySelector('dialog[open]').scrollWidth <= document.querySelector('dialog[open]').clientWidth")
+        page.locator(".vod-picker input").fill("https://www.twitch.tv/videos/123456?t=5s")
+        page.locator(".vod-picker input").press("Enter")
+        wait(page,"()=>opened.length===1")
+        click_open()
+        wait(page,"()=>opened.length===2")
+        assert page.evaluate("opened")==["https://www.twitch.tv/videos/123456?t=1h58m28s"]*2
+        page.locator(".group-menu-toggle").click()
+        page.locator(".group-menu button").first.click()
+        page.locator(".vod-picker input").fill("789")
+        page.locator(".vod-picker input").press("Enter")
+        wait(page,"()=>opened.length===3")
+        assert page.evaluate("opened[2]")=="https://www.twitch.tv/videos/789?t=1h58m28s"
+    finally:
+        page.close()
+
+def test_frames(context):
+    frames="vtm_local_frames_v1"
+    page=capture_setup(context)
+    try:
+        page.evaluate("""() => {
+          const c=window.scene=document.createElement("canvas"); c.width=640;c.height=360;
+          const g=c.getContext("2d");
+          const sky=g.createLinearGradient(0,0,0,360);
+          sky.addColorStop(0,"#404598");sky.addColorStop(.55,"#ff9478");sky.addColorStop(1,"#352468");
+          g.fillStyle=sky;g.fillRect(0,0,640,360);
+          g.fillStyle="#fff0b3";g.beginPath();g.arc(345,158,66,0,7);g.fill();
+          for(let i=0;i<3;i++){
+            g.fillStyle=["#974673","#5a3672","#231f50"][i];
+            g.beginPath();g.moveTo(0,360);
+            for(let x=0;x<=640;x+=40)g.lineTo(x,165+i*56+45*Math.sin(x/85+i)+15*Math.cos(x/14));
+            g.lineTo(640,360);g.fill();
+          }
+          const v=document.querySelector("video");v.muted=true;v.srcObject=c.captureStream(15);return v.play();
+        }""")
+        wait(page,"()=>document.querySelector('video').readyState>=2")
+        page.evaluate("fixture.data.vtm_popup_thumbnail_settings_v1={save:false}")
+        create_marker(page,1)
+        assert not page.evaluate("fixture.data.vtm_local_frames_v1")
+        page.evaluate("fixture.data.vtm_popup_thumbnail_settings_v1.save=true")
+        create_marker(page,10)
+        scripts(page,["src/content/popup-capture-bridge.js"])
+        response=page.evaluate("browser.runtime.sendMessage({type:'VTM_CAPTURE_FROM_POPUP'})")
+        assert response["frame"].startswith("data:image/jpeg;")
+        cache=page.evaluate("fixture.data.vtm_local_frames_v1")
+        assert len(cache)==1 and next(iter(cache.values())).startswith("data:image/jpeg;")
+        page.evaluate("scene.getContext('2d').fillRect(0,0,640,360)")
+        page.wait_for_timeout(150)
+        create_marker(page,20)
+        data=page.evaluate("fixture.data")
+        assert data[frames]==cache and "data:image" not in json.dumps(data[KEY])
+        page.evaluate("delete fixture.data.vtm_local_frames_v1;const ctx=scene.getContext('2d');ctx.fillStyle='black';ctx.fillRect(0,0,640,360)")
+        page.wait_for_timeout(150)
+        create_marker(page,25)
+        assert not page.evaluate("fixture.data.vtm_local_frames_v1")
+    finally:
+        page.close()
+    for item in data[KEY]:
+        item.update(title="暮色山景｜週末直播",creatorName="Mountain Studio")
+    data[KEY].append(marker("old",platform="twitch",mediaType="live",mediaId="kino",creatorName="Kino",title="週五雜談｜過往直播",canonicalUrl="https://www.twitch.tv/kino"))
+    data["vtm_popup_group_collapse_v1"]={next(iter(cache)):True}
+    page=popup_setup(context,data,"zh_TW")
+    try:
+        page.emulate_media(color_scheme="dark")
+        page.set_viewport_size({"width":440,"height":500})
+        wait(page,"()=>document.querySelector('img.group-thumbnail')?.naturalWidth===192")
+        assert page.locator(".thumb-placeholder").count()==1
+        if os.environ.get("VTM_PREVIEW"):
+            page.mouse.move(430,490)
+            page.screenshot(path=os.environ["VTM_PREVIEW"],clip={"x":0,"y":0,"width":440,"height":int(page.locator(".media-group").last.bounding_box()["y"]+page.locator(".media-group").last.bounding_box()["height"]+12)})
+        page.locator("img.group-thumbnail").click()
+        page.locator("#popup-settings-toggle").click()
+        page.locator("#thumbnail-show").uncheck()
+        wait(page,"()=>!document.querySelector('.group-thumbnail')")
+        page.locator("#thumbnail-show").check()
+        wait(page,"()=>document.querySelector('img.group-thumbnail')?.naturalWidth===192")
+        page.locator("#thumbnail-clear").click()
+        wait(page,"()=>document.querySelectorAll('.thumb-placeholder').length===2")
+        assert not page.evaluate("fixture.data.vtm_local_frames_v1")
+        assert page.evaluate("""async response=>{
+          browser.tabs.query=async()=>[{id:2,url:"https://www.twitch.tv/fixture"}];
+          browser.tabs.sendMessage=async(id,msg)=>msg.type==="VTM_CAPTURE_BRIDGE_PING"?{supported:true}:response;
+          const result=await captureMarkerFromCurrentTab();
+          return result.ok && !result.marker.frame && Object.values(fixture.data.vtm_local_frames_v1)[0]===response.frame;
+        }""",response)
+    finally:
+        page.close()
+
 tests=[
+    ("THUMB","local first frame, settings, black video and fallback",test_frames),
+    ("VOD","Twitch metadata and stale SPA rejection",test_vod_metadata),
+    ("VOD","Twitch live binding and exact replay position",test_vod),
     ("B11 B12 B13 B16","capture snapshot, delayed response, failed add and draft retry",test_capture),
     ("B14 B15 B24","Twitch fullscreen control, backdrop/Cancel/Esc, confirm and undo",test_fullscreen),
     ("B17","YouTube unsupported navigation and stale button",test_unsupported),

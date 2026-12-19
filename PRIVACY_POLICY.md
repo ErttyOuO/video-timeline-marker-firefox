@@ -1,10 +1,14 @@
 # Privacy Policy — YouTube / Twitch 時間標記 (Video Timeline Marker for YouTube & Twitch)
 
-Last updated: 2026-09-30
+Last updated: 2026-12-19
 
 ## 繁體中文
 
+縮圖設定預設開啟。播放器畫面只存於本機，最多保留 100 組，不隨 Google Drive 或 TXT 傳輸。刪除標記後快取可能仍保留，可在設定中清除縮圖或關閉儲存。關閉顯示只會隱藏縮圖。
+
 ### 1. 概要
+
+Twitch 回放配對會在本機比對已開啟回放分頁的影片 ID、頻道及時間。綁定資料會隨標記保存，啟用同步後隨標記同步。
 
 「YouTube / Twitch 時間標記」（Video Timeline Marker for YouTube & Twitch，以下稱「本擴充功能」）以本機優先為設計原則。
 
@@ -135,6 +139,10 @@ Firefox Add-ons: https://addons.mozilla.org/zh-TW/firefox/addon/youtube-twitch-%
 ---
 
 ## English
+
+Thumbnail saving is on by default. Up to 100 player frames are cached locally and excluded from Drive sync and TXT exports. Cached images may remain after marker deletion. Use Settings to clear thumbnails or stop saving them. Hiding thumbnails only changes the display.
+
+Twitch replay matching compares video IDs, channel names and timestamps from open Twitch VOD tabs locally. Links are stored with markers and synced when marker sync is enabled.
 
 ### 1. Summary
 

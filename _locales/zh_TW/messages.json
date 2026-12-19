@@ -1,4 +1,22 @@
 {
+  "bindVod": {
+    "message": "綁定／更換 VOD"
+  },
+  "vodHint": {
+    "message": "請確認是同一場直播。貼上 Twitch 回放網址或影片 ID。可辨識場次時會套用到同場標記，保留各自的時間。"
+  },
+  "vodTabs": {
+    "message": "選擇已開啟的回放分頁"
+  },
+  "vodArchives": {
+    "message": "前往頻道找過去的直播"
+  },
+  "vodSaveOpen": {
+    "message": "綁定並開啟"
+  },
+  "vodInvalid": {
+    "message": "請輸入 Twitch /videos/ 網址或數字 ID。"
+  },
   "extensionName": {
     "message": "YouTube / Twitch 時間標記"
   },
@@ -619,16 +637,16 @@
     "message": "設定"
   },
   "thumbnailSave": {
-    "message": "儲存縮圖網址參照"
+    "message": "儲存縮圖網址與本機畫面"
   },
   "thumbnailShow": {
     "message": "在 Popup 顯示縮圖"
   },
   "thumbnailClear": {
-    "message": "清除已儲存的縮圖網址參照"
+    "message": "清除已儲存的縮圖網址與畫面"
   },
   "thumbnailCleared": {
-    "message": "已清除儲存的網址參照"
+    "message": "已清除縮圖資料"
   },
   "trashTitle": {
     "message": "垃圾桶"
@@ -690,7 +708,7 @@
     "message": "GitHub 專案"
   },
   "thumbnailAttribution": {
-    "message": "介面樣式參考 YouTube 原生按鈕；縮圖使用 YouTube 公開中等畫質縮圖網址。"
+    "message": "YouTube 封面來自 i.ytimg.com。Twitch 與直播標記的畫面只儲存在本機。"
   },
   "operationFailed": {
     "message": "操作失敗：$ERROR$",

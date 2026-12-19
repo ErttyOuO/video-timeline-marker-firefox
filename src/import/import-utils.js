@@ -201,6 +201,10 @@
       }
       const parsed = splitLabelLine(lines[i]);
       if (!parsed) continue;
+      if (version2 && parsed.label === "VTM-VOD") {
+        meta.vodId = globalThis.__VTM_MEDIA__.vodId(parsed.value);
+        continue;
+      }
       if (version2 && parsed.label === "VTM-Live-Session") {
         try { const value = JSON.parse(parsed.value); if (typeof value === "string" && value.length <= 180) meta.liveSessionId = value; } catch {}
         continue;
@@ -336,8 +340,8 @@
         ? capturedAtCandidate.toISOString()
         : new Date(baseTime + index).toISOString();
       const importedVodStatus = String(item.vodStatus || "").trim().toLowerCase();
-      let importedVodId = null;
-      let importedVodUrl = null;
+      let importedVodId = platform === "twitch" && isLive ? parsed.meta.vodId || null : null;
+      let importedVodUrl = importedVodId ? "https://www.twitch.tv/videos/" + importedVodId : null;
       if (platform === "twitch" && isLive && item.timeUrl) {
         try {
           const legacyUrl = new URL(item.timeUrl);

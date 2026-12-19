@@ -1,4 +1,6 @@
-# AMO Reviewer Notes — Version 1.5.3
+# AMO Reviewer Notes — Version 1.5.5
+
+Mark a playing Twitch video to check local thumbnails. The extension reads only the video element and stores up to 100 JPEG frames locally. Clear them in popup settings. Frame data is excluded from Drive sync and TXT exports.
 
 ## Overview
 

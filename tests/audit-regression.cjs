@@ -78,6 +78,41 @@ function engine(initial = {}, drive = {}, options={}) {
 const tests=[];
 function test(id,name,fn){tests.push({id,name,fn});}
 
+test("VOD","Twitch session binding, tab discovery, rebinding and isolation",async()=>{
+  const live=(id,extra={})=>marker(id,{platform:"twitch",mediaId:"kspksp",mediaType:"live",positionSeconds:7108,
+    liveStartedAt:"2026-12-13T04:00:00Z",canonicalUrl:"https://www.twitch.tv/kspksp",...extra});
+  const a=live("a"),b=live("b",{positionSeconds:20,liveStartedAt:"2026-12-13T04:00:12Z"});
+  const f=engine({[KEY]:[a,b,live("c",{mediaId:"other"}),live("d",{liveStartedAt:"2026-12-13T05:00:00Z"}),
+    live("e",{liveStartedAt:"2026-12-13"}),live("f",{liveStartedAt:"2026-12-13"})]});
+  const m=f.ctx.__VTM_MEDIA__,info={id:"123456",channel:"kspksp",start:"2026-12-13T04:00:02Z"};
+  assert.equal(m.vodId("https://www.twitch.tv/videos/123456?t=1m"),"123456");
+  assert.equal(m.vodId("https://twitch.tv.example.org/videos/123456"),null);
+  assert.equal(m.matchVod(a,[info,{...info,id:"345"}]),null);
+  assert.equal(m.matchVod(a,[{...info,channel:"other"}]),null);
+  assert.equal(m.matchVod(a,[{...info,start:"2026-12-13T05:00:00Z"}]),null);
+  f.browser.tabs={query:async()=>[{id:2,url:"https://www.twitch.tv/videos/123456"}],sendMessage:async()=>info};
+  const get=id=>f.data[KEY].find(m=>m.id===id);
+  await f.mutate("add",{marker:live("new")});
+  await until(()=>get("a").vodResolution?.vodId==="123456","auto-link live session");
+  assert.equal(get("b").vodResolution.resolvedPositionSeconds,20);
+  for(const id of ["c","d","e","f"])assert.ok(!get(id).vodResolution?.vodId);
+  await f.mutate("adjust",{id:"a",delta:5});
+  await f.mutate("bindVod",{id:"b",vodId:"789"});
+  await f.mutate("bindVod",{id:"a",vodId:"123456",automatic:true});
+  assert.equal(get("a").vodResolution.resolvedPositionSeconds,7113);
+  assert.equal(get("a").vodResolution.vodId,"789");
+  await f.mutate("add",{marker:live("later")});
+  assert.equal(get("later").vodResolution.vodId,"789");
+  f.load("src/background/background.js");
+  await f.browser.runtime.sendMessage({type:"VTM_EXPORT",markerIds:["a","b"]});
+  const utils=f.ctx.__VTM_IMPORT__;
+  const restored=utils.buildMarkers(utils.parseTxt(await f.blobs[0].text(),"live.txt"));
+  assert.deepEqual(Array.from(restored,m=>m.vodResolution.vodId),["789","789"]);
+  await f.mutate("bindVod",{id:"e",vodId:"888"});
+  assert.ok(!get("f").vodResolution?.vodId);
+  await assert.rejects(f.mutate("bindVod",{id:"a",vodId:"javascript:alert(1)"}),/invalid_vod_binding/);
+});
+
 test("B01 B11","concurrent add, edits, increments and metadata",async()=>{
   const f=engine();
   await Promise.all([f.mutate("add",{marker:marker("A")}),f.mutate("add",{marker:marker("B")})]);
